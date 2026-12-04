@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "TUSSAM Sevilla",
-  "short_name": "TUSSAM",
-  "description": "Paradas, líneas y llegadas de TUSSAM en Sevilla",
+  "name": "Better TUSSAM · Sevilla",
+  "short_name": "Better TUSSAM",
+  "description": "Consulta paradas, líneas y llegadas de TUSSAM en Sevilla",
   "lang": "es",
   "start_url": "./",
   "scope": "./",

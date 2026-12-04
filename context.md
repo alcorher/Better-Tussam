@@ -1,8 +1,8 @@
-# Contexto del proyecto TUSSAM Sevilla
+# Contexto del proyecto Better TUSSAM
 
 ## Idea
 
-App web personal para consultar el transporte urbano de Sevilla desde el móvil. El diseño toma como referencia las pantallas HTML de Stitch y el sistema visual `tussam_seville_design_system.md`: tema oscuro, acento rojo TUSSAM, tipografía legible y tiempos de llegada destacados.
+App web personal para consultar el transporte urbano de Sevilla desde el móvil. La marca de la interfaz es Better TUSSAM. El diseño toma como referencia las pantallas HTML de Stitch y el sistema visual `tussam_seville_design_system.md`: tema oscuro, acento rojo TUSSAM, tipografía legible y tiempos de llegada destacados.
 
 La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript nativo. No usa un framework ni necesita un paso de compilación. El repositorio no incluye los HTML de referencia ni el sistema visual porque no se ha verificado su licencia de redistribución.
 
@@ -10,11 +10,12 @@ La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript na
 
 - **Inicio:** paradas cercanas al centro de Sevilla, ubicación del usuario, accesos a favoritos y botones destacados para abrir el mapa o buscar líneas. La navegación vuelve a activar la pantalla de inicio y mantiene contenido útil aunque la API no conecte.
 - **Buscar:** búsqueda y filtro accesibles de líneas y paradas, con carga progresiva de más resultados; permite abrir el recorrido de una línea.
-- **Detalle de parada:** dirección, estimaciones de llegada, estado de disponibilidad y opción de marcar como favorita.
+- **Detalle de parada:** dirección, estimaciones de llegada, estado de disponibilidad y opción de marcar como favorita. Los tiempos se vuelven a consultar automáticamente cada 30 segundos mientras la pantalla está abierta; el temporizador se detiene al salir.
 - **Mapa:** selector filtrable con líneas seleccionadas arriba, contador y botón para limpiar. Cada línea consulta su geometría oficial en `TUSSAM_Lineas` de ArcGIS; los dos sentidos se dibujan con trazo continuo y colores distintos. Se muestran las paradas de API-TUSSAM y sus marcadores abren las llegadas. Si GIS no devuelve geometría, no se inventan conexiones entre paradas. Al quitar una línea también se eliminan sus buses, incluso si la petición estaba en curso.
 - **Posiciones de buses:** el mapa consulta por una pasarela local el feed interno de TUSSAM para cada línea seleccionada. Lee `result[]`, convierte `latitudE6`/`longitudE6` a grados decimales y actualiza los vehículos cada 25 segundos. El icono usa el color del trazado que corresponde al sentido; si el feed no informa un sentido reconocible, usa el color principal de la línea. La ficha de línea incluye un acceso directo a sus paradas y autobuses en el mapa.
 - **Avisos:** informa que la API enlazada no publica un endpoint de incidencias y enlaza directamente al listado oficial de avisos de TUSSAM. Desde esa pestaña se abre la pantalla de créditos.
-- **Preferencias locales:** URL de la API, favoritos e identificador de dispositivo se guardan en `localStorage`.
+- **Preferencias locales:** URL de la API, favoritos, datos básicos de las paradas favoritas, tema e identificador de dispositivo se guardan en `localStorage`. Las favoritas siguen visibles al reiniciar la app o cuando la API está temporalmente desconectada.
+- **Navegación:** las vistas principales se reflejan en el fragmento de URL y responden a los controles atrás/adelante del navegador. La marca lleva a Inicio.
 - **Estados de error:** la app señala si no conecta con la API o si TUSSAM no proporciona llegadas; no inventa tiempos.
 - **Tema:** modo oscuro y claro con preferencia guardada en `localStorage`.
 - **Favoritas:** vista completa de paradas guardadas, con acceso a llegadas y opción de quitar favoritas.

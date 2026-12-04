@@ -38,6 +38,8 @@ Si sirves la app desde otro origen, configura `CORS_ORIGINS` en la API para perm
 ## Límites de los datos
 
 - Si la API o TUSSAM no responden, la app indica el error y no inventa tiempos de llegada.
+- En el detalle de una parada, las llegadas se actualizan automáticamente cada 30 segundos mientras esa pantalla permanece abierta.
+- Las paradas favoritas y sus datos básicos se conservan en este dispositivo para seguir mostrándolas aunque la API no esté disponible.
 - La API no documenta un endpoint de avisos; la sección explica este límite y enlaza al sitio oficial de TUSSAM.
 - El feed de posiciones de autobús es interno/no oficial y depende del proxy local incluido en `server.py`.
 - Para que el proxy funcione hay que iniciar `python server.py` o `node server.js`; un servidor estático simple no ofrece `/proxy/buses/{linea}`.

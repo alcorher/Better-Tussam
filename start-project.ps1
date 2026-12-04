@@ -131,7 +131,7 @@ if ($listener) {
     $pwaReady = $false
     try {
         $page = Invoke-WebRequest -Uri 'http://localhost:5173/' -UseBasicParsing -TimeoutSec 3
-        $existingApp = $page.Content.Contains('<title>TUSSAM Sevilla')
+        $existingApp = $page.Content.Contains('<title>Better TUSSAM')
         $manifest = Invoke-WebRequest -Uri 'http://localhost:5173/manifest.webmanifest' -UseBasicParsing -TimeoutSec 3
         $worker = Invoke-WebRequest -Uri 'http://localhost:5173/service-worker.js' -UseBasicParsing -TimeoutSec 3
         $icon = Invoke-WebRequest -Uri 'http://localhost:5173/icons/tussam.svg' -UseBasicParsing -TimeoutSec 3

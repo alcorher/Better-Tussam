@@ -7,10 +7,10 @@
     set(key, value) { try { localStorage.setItem(`tussam.${key}`, JSON.stringify(value)); } catch { /* storage may be disabled */ } }
   };
   const state = {
-    api: store.get('api', 'http://localhost:8081'), stops: [], lines: [], nearby: [], favorites: store.get('favorites', []),
+    api: store.get('api', 'http://localhost:8081'), stops: [], lines: [], nearby: [], favorites: store.get('favorites', []), favoriteDetails: store.get('favoriteDetails', {}),
     selected: null, filter: 'all', query: '', location: null, map: null, markers: [], mapReady: false, toastTimer: null,
     route: null, mapRoutes: new Map(), mapLineIntent: new Set(), lineMetadata: new Map(), theme: store.get('theme','dark'), busMarkers: new Map(), busTimer: null,
-    currentView:'inicio',detailReturnView:'buscar',stopLimit:120,busRefreshing:false,installPrompt:null
+    currentView:'inicio',detailReturnView:'buscar',stopLimit:120,busRefreshing:false,installPrompt:null,arrivalTimer:null,arrivalBusy:false
   };
   const sevilla = { lat: 37.3891, lon: -5.9845 };
   const officialLineLayer = 'https://services7.arcgis.com/jj1NqXxfLjbkZQH0/ArcGIS/rest/services/transporte_WFL1/FeatureServer/0/query';
@@ -67,16 +67,18 @@
     if (nearbyHeading) nearbyHeading.textContent = state.location ? 'Paradas cerca de ti' : 'Paradas en el centro';
     const list = state.nearby.length ? state.nearby : state.stops.map(stop => ({ ...stop, distancia: stopDistance(stop, origin) })).sort((a,b) => a.distancia-b.distancia).slice(0,4);
     $('#nearby-list').innerHTML = list.length ? list.slice(0,4).map(s => renderStop(s, +s.distancia)).join('') : `<div class="empty-state"><span class="material">wifi_off</span>No se han podido cargar las paradas.<br>Revisa la conexión con la API.</div>`;
-    const favorites = state.favorites.map(code => state.stops.find(s => String(s.codigo) === String(code))).filter(Boolean);
+    const favorites = state.favorites.map(favoriteStop).filter(Boolean);
     $('#favorites-list').innerHTML = favorites.length ? `${favorites.slice(0,3).map(s => renderStop(s, NaN, 'favorite-card')).join('')}<button class="text-action all-favorites-action" data-go="favoritas">Ver todas (${favorites.length}) <span class="material">arrow_forward</span></button>` : `<div class="home-empty"><span class="material">star</span><span>${state.stops.length?'Aún no tienes paradas favoritas.':'Conecta con la API para consultar tus paradas favoritas.'}</span><button class="text-action" data-go="buscar">Buscar paradas <span class="material">arrow_forward</span></button></div>`;
     renderAllFavorites();
     if (state.location) $('#locate-btn').innerHTML = '<span class="material">my_location</span> Cerca de mí';
   }
   function renderAllFavorites(){
     const root=$('#all-favorites-list');if(!root)return;
-    const favorites=state.favorites.map(code=>state.stops.find(s=>String(s.codigo)===String(code))).filter(Boolean);
+    const favorites=state.favorites.map(favoriteStop).filter(Boolean);
     root.innerHTML=favorites.length?favorites.map(stop=>`<div class="favorite-entry">${renderStop(stop,NaN,'favorite-card')}<button class="remove-favorite" type="button" data-remove-favorite="${safe(stop.codigo)}" aria-label="Quitar ${safe(stop.nombre||`parada ${stop.codigo}`)} de favoritas"><span class="material">star</span></button></div>`).join(''):`<div class="empty-state"><span class="material">star</span>No tienes paradas favoritas todavía.<br>Busca una parada y pulsa la estrella para guardarla.</div>`;
   }
+  function favoriteStop(code){return state.stops.find(s=>String(s.codigo)===String(code))||state.favoriteDetails[String(code)]||null;}
+  function rememberFavoriteStops(stops){let changed=false;for(const stop of stops){const code=String(stop.codigo);if(state.favorites.some(item=>String(item)===code)){state.favoriteDetails[code]={...(state.favoriteDetails[code]||{}),...stop};changed=true;}}if(changed)store.set('favoriteDetails',state.favoriteDetails);}
   function lineMatches(line) { const n = String(line.numero || line.linea || ''); const name = line.nombre || ''; const query = state.query.toLocaleLowerCase('es').replace(/^#/, ''); return (!query || `${n} ${name}`.toLocaleLowerCase('es').includes(query)) && (state.filter === 'all' || state.filter === 'lineas'); }
   function stopMatches(stop) { const query = state.query.toLocaleLowerCase('es').replace(/^#/, ''); const combined = `${stop.codigo} ${stop.nombre} ${stop.direccion_completa || ''} ${stop.calle || ''}`.toLocaleLowerCase('es'); return (!query || combined.includes(query)) && (state.filter === 'all' || state.filter === 'paradas'); }
   function renderDirectory() {
@@ -93,7 +95,7 @@
   async function loadCatalog() {
     try {
       const [lines, stops] = await Promise.all([api('/lineas'), api('/paradas'), loadOfficialLineColors()]);
-      state.lines = asArray(lines).map(line=>{const metadata=state.lineMetadata.get(lineKey(line.numero||line.linea));return {...line,nombre:line.nombre||metadata?.name||line.nombre,color:metadata?.color||line.color};}); state.stops = asArray(stops);
+      state.lines = asArray(lines).map(line=>{const metadata=state.lineMetadata.get(lineKey(line.numero||line.linea));return {...line,nombre:line.nombre||metadata?.name||line.nombre,color:metadata?.color||line.color};}); state.stops = asArray(stops); rememberFavoriteStops(state.stops);
       if (!state.lines.length && !state.stops.length) throw new Error('La API no contiene líneas ni paradas.');
       setConnection('connected', `${state.lines.length} líneas · ${state.stops.length} paradas`);
       $('#api-note').innerHTML = '<span class="material">verified</span><span>Datos de la API configurada. Las llegadas muestran el estado real devuelto por el servicio y pueden usar caché reciente.</span>';
@@ -108,12 +110,16 @@
       return false;
     }
   }
-  function view(name) {
+  function view(name, {history = true} = {}) {
+    if(name==='detalle'&&!state.selected)name='inicio';
+    if(history){window.history.pushState({tussamView:name},'',`#${name}`);}
     const section = name === 'inicio' ? 'home' : name;
     $$('.view').forEach(el => el.classList.toggle('active', el.id === `view-${section}`));
     $$('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.view === name));
     $$('.nav-item').forEach(el=>{if(el.dataset.view===name)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});
     state.currentView=name;
+    if(name!=='detalle'&&state.arrivalTimer){clearInterval(state.arrivalTimer);state.arrivalTimer=null;state.arrivalBusy=false;}
+    if(name==='detalle'&&state.selected&&!state.arrivalTimer){state.arrivalTimer=setInterval(()=>loadArrivals(),30000);if(!history)loadArrivals();}
     if(name!=='mapa'&&state.busTimer){clearInterval(state.busTimer);state.busTimer=null;}
     if (name === 'mapa') { renderMapLineOptions(); initMap(); if(state.mapRoutes.size){if(!state.busTimer)state.busTimer=setInterval(refreshBusPositions,25000);refreshBusPositions();} }
     window.scrollTo({ top:0, behavior:'smooth' });
@@ -122,6 +128,7 @@
     if (!stop) return;
     state.detailReturnView=state.currentView==='detalle'?state.detailReturnView:state.currentView;
     state.selected = stop;
+    if(state.favorites.some(item=>String(item)===String(stop.codigo))){state.favoriteDetails[String(stop.codigo)]={...(state.favoriteDetails[String(stop.codigo)]||{}),...stop};store.set('favoriteDetails',state.favoriteDetails);}
     $('#detail-name').textContent = stop.nombre || `Parada ${stop.codigo}`;
     $('#detail-code').textContent = `#${stop.codigo}`;
     $('#detail-address').textContent = stop.direccion_completa || [stop.calle, stop.numero].filter(Boolean).join(' ') || 'Sevilla';
@@ -132,10 +139,11 @@
     $('#arrival-timestamp').textContent = 'Consultando el servicio…'; $('#arrival-timestamp').className = 'timestamp';
     const lat = +stop.latitud, lon = +stop.longitud;
     $('#detail-map-link').innerHTML = Number.isFinite(lat) && Number.isFinite(lon) ? `<a class="text-action" target="_blank" rel="noreferrer" href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=18/${lat}/${lon}"><span class="material">map</span> Ver esta parada en el mapa</a>` : '';
-    view('detalle'); loadArrivals(stop);
+    view('detalle'); loadArrivals(stop); if(state.arrivalTimer)clearInterval(state.arrivalTimer); state.arrivalTimer=setInterval(()=>loadArrivals(),30000);
   }
   async function loadArrivals(stop = state.selected) {
-    if (!stop) return;
+    if (!stop||state.arrivalBusy) return;
+    state.arrivalBusy=true;
     const stamp = new Date();
     try {
       const data = await api(`/paradas/${encodeURIComponent(stop.codigo)}/tiempos`);
@@ -158,13 +166,14 @@
       if(String(state.selected?.codigo)!==String(stop.codigo))return;
       $('#arrival-list').innerHTML = `<div class="arrival-empty"><span class="material">wifi_off</span>No se han podido consultar las llegadas.<br>Comprueba la conexión o vuelve a intentarlo.</div>`;
       $('#arrival-timestamp').textContent = error.message || 'Error de conexión'; $('#arrival-timestamp').className = 'timestamp error';
-    }
+    } finally { state.arrivalBusy=false; }
   }
   function toggleFavorite() {
     if (!state.selected) return;
     const code = String(state.selected.codigo);
-    state.favorites = state.favorites.includes(code) ? state.favorites.filter(x => x !== code) : [code, ...state.favorites];
-    store.set('favorites', state.favorites); renderHomeStops();renderAllFavorites();
+    state.favorites = state.favorites.some(x=>String(x)===code) ? state.favorites.filter(x => String(x) !== code) : [code, ...state.favorites];
+    if(state.favorites.some(x=>String(x)===code)){state.favoriteDetails[code]={...(state.favoriteDetails[code]||{}),...state.selected};}else delete state.favoriteDetails[code];
+    store.set('favorites', state.favorites);store.set('favoriteDetails',state.favoriteDetails); renderHomeStops();renderAllFavorites();
     const active = state.favorites.includes(code); $('#detail-favorite').classList.toggle('is-fav', active); $('#detail-favorite').setAttribute('aria-label', active ? 'Quitar de favoritas' : 'Añadir a favoritas'); toast(active ? 'Parada guardada en favoritos' : 'Parada eliminada de favoritos');
   }
   function initMap() {
@@ -299,7 +308,8 @@
   function renderClock(){ $('#clock').textContent=new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}); }
 
   $$('.nav-item').forEach(btn=>btn.addEventListener('click',()=>view(btn.dataset.view)));
-  document.addEventListener('click',e=>{const btn=e.target.closest('[data-go]');if(!btn)return;view(btn.dataset.go);if(btn.dataset.go==='buscar')$('#directory-search').focus();});
+  document.addEventListener('click',e=>{const btn=e.target.closest('[data-go]');if(!btn)return;e.preventDefault();view(btn.dataset.go);if(btn.dataset.go==='buscar')$('#directory-search').focus();});
+  window.addEventListener('popstate',event=>{const name=event.state?.tussamView||location.hash.slice(1)||'inicio';view(name,{history:false});});
   $('#settings-open').addEventListener('click',()=>{$('#api-url').value=state.api;$('#settings-dialog').showModal();});
   $('#save-api').addEventListener('click',async e=>{e.preventDefault();const url=normalizeBase($('#api-url').value);if(!/^https?:\/\//i.test(url)){toast('Escribe una URL http o https válida');return;}state.api=url;store.set('api',url);$('#settings-dialog').close();state.stops=[];state.lines=[];state.nearby=[];await loadCatalog();toast(state.lines.length?'Conexión actualizada':'No se pudo conectar con esa API');});
   $('#directory-search').addEventListener('input',e=>{state.query=e.target.value;state.stopLimit=120;$('#clear-search').classList.toggle('hidden',!state.query);renderDirectory();});
@@ -307,8 +317,8 @@
   $$('#line-filters .filter').forEach(btn=>btn.addEventListener('click',()=>{$$('#line-filters .filter').forEach(x=>{x.classList.toggle('active',x===btn);x.setAttribute('aria-pressed',String(x===btn));});state.filter=btn.dataset.filter;state.stopLimit=120;renderDirectory();}));
   $('#refresh-directory').addEventListener('click',async()=>{await loadCatalog();toast('Catálogo actualizado');});
   $('#nearby-list').addEventListener('click',e=>{const btn=e.target.closest('[data-stop]');if(btn)openStop(state.stops.find(s=>String(s.codigo)===String(btn.dataset.stop))||state.nearby.find(s=>String(s.codigo)===String(btn.dataset.stop)));});
-  $('#favorites-list').addEventListener('click',e=>{const btn=e.target.closest('[data-stop]');if(btn)openStop(state.stops.find(s=>String(s.codigo)===String(btn.dataset.stop)));});
-  $('#all-favorites-list').addEventListener('click',e=>{const remove=e.target.closest('[data-remove-favorite]');if(remove){const code=String(remove.dataset.removeFavorite);state.favorites=state.favorites.filter(item=>String(item)!==code);store.set('favorites',state.favorites);renderHomeStops();renderAllFavorites();toast('Parada eliminada de favoritas');return;}const stopBtn=e.target.closest('[data-stop]');if(stopBtn)openStop(state.stops.find(s=>String(s.codigo)===String(stopBtn.dataset.stop)));});
+  $('#favorites-list').addEventListener('click',e=>{const btn=e.target.closest('[data-stop]');if(btn)openStop(favoriteStop(btn.dataset.stop));});
+  $('#all-favorites-list').addEventListener('click',e=>{const remove=e.target.closest('[data-remove-favorite]');if(remove){const code=String(remove.dataset.removeFavorite);state.favorites=state.favorites.filter(item=>String(item)!==code);delete state.favoriteDetails[code];store.set('favorites',state.favorites);store.set('favoriteDetails',state.favoriteDetails);renderHomeStops();renderAllFavorites();toast('Parada eliminada de favoritas');return;}const stopBtn=e.target.closest('[data-stop]');if(stopBtn)openStop(favoriteStop(stopBtn.dataset.stop));});
   $('#directory-results').addEventListener('click',async e=>{
     if(e.target.closest('[data-more-stops]')){state.stopLimit+=120;renderDirectory();return;}
     const mapRoute=e.target.closest('#show-line-map');
@@ -344,6 +354,6 @@
   window.addEventListener('appinstalled',()=>{$('#install-app').hidden=true;toast('TUSSAM instalada');});
   const updateOfflineState=()=>{$('#offline-note').hidden=navigator.onLine;};window.addEventListener('online',updateOfflineState);window.addEventListener('offline',updateOfflineState);updateOfflineState();
   document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();view('buscar');$('#directory-search').focus();}});
-  applyTheme();renderClock();renderHomeStops();renderDirectory();renderMapLineOptions();setInterval(renderClock,30000);loadCatalog();
+  applyTheme();renderClock();renderHomeStops();renderDirectory();renderMapLineOptions();setInterval(renderClock,30000);const initialView=location.hash.slice(1);view(['inicio','buscar','mapa','avisos','favoritas','creditos'].includes(initialView)?initialView:'inicio',{history:false});loadCatalog();
   if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./service-worker.js').catch(()=>{});
 })();
