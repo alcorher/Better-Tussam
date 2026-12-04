@@ -9,14 +9,18 @@ La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript na
 ## Qué hay implementado
 
 - **Inicio:** paradas cercanas al centro de Sevilla, ubicación del usuario, accesos a favoritos y botones destacados para abrir el mapa o buscar líneas. La navegación vuelve a activar la pantalla de inicio y mantiene contenido útil aunque la API no conecte.
-- **Buscar:** búsqueda y filtro de líneas y paradas; permite abrir el recorrido de una línea.
+- **Buscar:** búsqueda y filtro accesibles de líneas y paradas, con carga progresiva de más resultados; permite abrir el recorrido de una línea.
 - **Detalle de parada:** dirección, estimaciones de llegada, estado de disponibilidad y opción de marcar como favorita.
 - **Mapa:** selector filtrable con líneas seleccionadas arriba, contador y botón para limpiar. Cada línea consulta su geometría oficial en `TUSSAM_Lineas` de ArcGIS; los dos sentidos se dibujan con trazo continuo y colores distintos. Se muestran las paradas de API-TUSSAM y sus marcadores abren las llegadas. Si GIS no devuelve geometría, no se inventan conexiones entre paradas. Al quitar una línea también se eliminan sus buses, incluso si la petición estaba en curso.
 - **Posiciones de buses:** el mapa consulta por una pasarela local el feed interno de TUSSAM para cada línea seleccionada. Lee `result[]`, convierte `latitudE6`/`longitudE6` a grados decimales y actualiza los vehículos cada 25 segundos. El icono usa el color del trazado que corresponde al sentido; si el feed no informa un sentido reconocible, usa el color principal de la línea. La ficha de línea incluye un acceso directo a sus paradas y autobuses en el mapa.
-- **Avisos:** informa que la API enlazada no publica un endpoint de incidencias y enlaza con la web oficial de TUSSAM.
+- **Avisos:** informa que la API enlazada no publica un endpoint de incidencias y enlaza directamente al listado oficial de avisos de TUSSAM. Desde esa pestaña se abre la pantalla de créditos.
 - **Preferencias locales:** URL de la API, favoritos e identificador de dispositivo se guardan en `localStorage`.
 - **Estados de error:** la app señala si no conecta con la API o si TUSSAM no proporciona llegadas; no inventa tiempos.
 - **Tema:** modo oscuro y claro con preferencia guardada en `localStorage`.
+- **Favoritas:** vista completa de paradas guardadas, con acceso a llegadas y opción de quitar favoritas.
+- **Avisos y créditos:** enlace directo al listado de avisos de TUSSAM y pantalla de créditos accesible desde la pestaña Avisos.
+- **PWA:** manifiesto, icono, instalación en navegadores compatibles y caché del shell para abrir la interfaz sin conexión. Los datos en vivo, las teselas y los recursos CDN requieren internet.
+- **Accesibilidad:** etiquetas semánticas para mapa y resultados, estado accesible en filtros, foco visible y reducción de animación cuando el sistema lo solicita.
 
 ## Archivos
 
@@ -25,6 +29,7 @@ La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript na
 - `app.js`: estado, navegación, persistencia local, llamadas HTTP, búsqueda, mapa y ubicación.
 - `server.py`: servidor estático de desarrollo y proxy local acotado para posiciones de autobuses.
 - `server.js`: alternativa Node.js para servir la app y el proxy cuando Python no está instalado.
+- `manifest.webmanifest`, `service-worker.js` e `icons/tussam.svg`: configuración de instalación y caché del shell PWA.
 - `start-project.ps1`: arranca la API con Docker Compose, espera su health check e inicia la app.
 - `README.md`: guía breve para iniciar y conectar el servicio.
 - `creditos.md`: fuentes, atribuciones y límites de las licencias externas.
@@ -77,10 +82,10 @@ Comprueba `http://localhost:8081/health`. Después abre la app en `http://localh
 
 ## Qué falta o conviene abordar después
 
-1. **Verificación integral:** comprobar en la app con servicios disponibles que las capas múltiples, los colores por sentido y los marcadores GPS se corresponden visualmente. El formato de posición del feed se ha identificado, pero el feed es interno y puede variar.
+1. **Verificación integral:** comprobar en navegador y dispositivos que las capas múltiples, los colores por sentido y los marcadores GPS se corresponden visualmente. El feed de posiciones es interno y puede variar.
 2. **Instancia y despliegue:** decidir dónde alojar la API y la app, configurar HTTPS, CORS y URL de producción. No hay endpoint público preconfigurado.
 3. **Datos de servicio:** integrar incidencias solo si TUSSAM o una fuente fiable ofrece un endpoint utilizable. Hasta entonces, mantener explícito que los avisos no están disponibles en esta API.
-4. **PWA y accesibilidad:** valorar instalación, funcionamiento offline, revisión con lector de pantalla y pruebas en dispositivos móviles.
+4. **PWA y accesibilidad:** el shell ya se instala y abre sin conexión; completar una revisión con lector de pantalla y pruebas en móviles. Los servicios, el mapa y las fuentes externas no están disponibles sin internet.
 5. **Mapa y privacidad:** valorar agrupación de marcadores y explicar/confirmar el uso de ubicación al usuario antes de publicarla. Supervisar los cambios de la capa GIS y del endpoint privado de vehículos.
 6. **Mantenimiento del catálogo:** comprobar cómo refrescar datos de líneas y paradas y mostrar su fecha de actualización.
 

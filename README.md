@@ -1,6 +1,6 @@
 # Better TUSSAM
 
-App web adaptable a móvil para consultar TUSSAM en Sevilla. Incluye inicio con accesos rápidos, paradas cercanas y favoritos, búsqueda de líneas y paradas, llegadas, mapa multicapa, avisos y temas claro/oscuro.
+App web adaptable e instalable para consultar TUSSAM en Sevilla. Incluye inicio con accesos rápidos, paradas cercanas y favoritas, búsqueda paginada de líneas y paradas, llegadas, mapa multicapa, enlaces a avisos oficiales, créditos y temas claro/oscuro.
 
 ## Iniciar la app
 
@@ -10,7 +10,7 @@ Para arrancar la app y la API local juntas, abre PowerShell en esta carpeta y ej
 .\start-project.ps1
 ```
 
-El script levanta la API-TUSSAM con Docker Compose, espera a que `/health` responda y sirve la app en `http://localhost:5173`, incluida la pasarela local de posiciones. Requiere Docker Desktop y Node.js, y espera encontrar el repositorio API-TUSSAM en `..\..\API-TUSSAM`. Si Python está instalado, también puedes ejecutar `python server.py` para iniciar solo la app y su pasarela.
+El script comprueba los archivos de la PWA, inicia Docker Desktop si está cerrado, levanta la API-TUSSAM con Docker Compose y sirve la app en `http://localhost:5173`, incluida la pasarela local de posiciones. Requiere Docker Desktop y Node.js, y espera encontrar el repositorio API-TUSSAM en `..\..\API-TUSSAM`. Si Python está instalado, también puedes ejecutar `python server.py` para iniciar solo la app y su pasarela.
 
 Si también cambió el código del backend, ejecuta `.\start-project.ps1 -RebuildApi`. Pulsa `Ctrl+C` para detener el servidor web. La API seguirá ejecutándose; para detenerla, ejecuta `docker compose down` desde la carpeta API-TUSSAM.
 
@@ -40,10 +40,14 @@ Si sirves la app desde otro origen, configura `CORS_ORIGINS` en la API para perm
 - Si la API o TUSSAM no responden, la app indica el error y no inventa tiempos de llegada.
 - La API no documenta un endpoint de avisos; la sección explica este límite y enlaza al sitio oficial de TUSSAM.
 - El feed de posiciones de autobús es interno/no oficial y depende del proxy local incluido en `server.py`.
-- Para que el proxy funcione hay que iniciar la app con `python server.py`; un servidor estático simple no ofrece `/proxy/buses/{linea}`.
+- Para que el proxy funcione hay que iniciar `python server.py` o `node server.js`; un servidor estático simple no ofrece `/proxy/buses/{linea}`.
 - El mapa usa teselas de OpenStreetMap y Leaflet desde CDN.
 
 La API-TUSSAM declara una licencia PolyForm Noncommercial 1.0.0. Revisa la licencia del repositorio antes de redistribuir o usar comercialmente ese servicio.
+
+## Instalación y modo sin conexión
+
+En un navegador compatible y con la app servida por HTTP/HTTPS, usa **Instalar app** en Inicio cuando aparezca o el menú de instalación del navegador. La app almacena su interfaz básica para abrir la carcasa sin conexión; el catálogo, las llegadas, los avisos externos, las teselas del mapa y las posiciones de bus necesitan conectividad. El mapa y las fuentes de terceros se cargan desde CDN, así que pueden no aparecer offline.
 
 ## Licencia y créditos
 

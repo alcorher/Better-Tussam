@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0f1115">
   <meta name="description" content="Consulta paradas, líneas y llegadas de TUSSAM en Sevilla.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/tussam.svg" type="image/svg+xml">
   <title>TUSSAM Sevilla · Mi transporte</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,7 +19,7 @@
   <div class="app-shell">
     <header class="topbar">
       <a class="brand" href="#inicio" aria-label="TUSSAM inicio"><span class="brand-mark">T</span><span>TUSSAM<span class="brand-sub">SEVILLA</span></span></a>
-      <div class="live-state"><i></i><span id="connection-label">Conectando a la red</span></div>
+      <div class="live-state" role="status" aria-live="polite"><i></i><span id="connection-label">Conectando a la red</span></div>
       <button class="icon-btn" id="theme-toggle" aria-label="Activar modo claro" title="Activar modo claro"><span class="material">light_mode</span></button>
       <button class="icon-btn" id="settings-open" aria-label="Configurar API" title="Configurar API"><span class="material">tune</span></button>
     </header>
@@ -27,32 +29,48 @@
         <div class="welcome"><div><p class="eyebrow">TU CIUDAD, EN MOVIMIENTO</p><h1 id="home-title">Hola, viajero<span class="red-dot">.</span></h1><p class="muted">¿A dónde vamos hoy?</p></div><div class="date-chip"><span class="material">schedule</span><span id="clock">--:--</span></div></div>
         <button class="search-launch" data-go="buscar"><span class="material">search</span><span>Busca una línea o una parada</span><span class="keycap">⌘ K</span></button>
         <div class="home-actions"><button class="home-action" data-go="mapa"><span class="material">map</span><span><strong>Explorar mapa</strong><small>Paradas, líneas y autobuses</small></span><span class="material">arrow_forward</span></button><button class="home-action" data-go="buscar"><span class="material">alt_route</span><span><strong>Ver líneas</strong><small>Consulta paradas y recorridos</small></span><span class="material">arrow_forward</span></button></div>
-        <div class="section-heading"><div><p class="eyebrow">A UN PASO DE TI</p><h2>Paradas cercanas</h2></div><button class="text-action" id="locate-btn"><span class="material">my_location</span> Mi ubicación</button></div>
+        <div class="section-heading"><div><p class="eyebrow">A UN PASO DE TI</p><h2 id="nearby-heading">Paradas en el centro</h2></div><button class="text-action" id="locate-btn"><span class="material">my_location</span> Mi ubicación</button></div>
+        <p id="location-note" class="location-note" role="status" hidden></p>
         <div class="nearby-list" id="nearby-list"><div class="skeleton"></div><div class="skeleton"></div></div>
-        <div class="section-heading fav-heading"><div><p class="eyebrow">TUS ACCESOS RÁPIDOS</p><h2>Paradas favoritas</h2></div><button class="text-action" data-go="buscar">Ver todas <span class="material">arrow_forward</span></button></div>
+        <div class="section-heading fav-heading"><div><p class="eyebrow">TUS ACCESOS RÁPIDOS</p><h2>Paradas favoritas</h2></div><button class="text-action" data-go="favoritas">Ver todas <span class="material">arrow_forward</span></button></div>
         <div id="favorites-list" class="favorite-list"></div>
         <div class="api-note" id="api-note"><span class="material">info</span><span>Los tiempos se consultan en la API configurada. Sin conexión al servicio, verás el estado indicado sin horarios inventados.</span></div>
+        <div id="offline-note" class="location-note" role="status" hidden>Sin conexión: puedes abrir la interfaz guardada, pero líneas, llegadas, buses y mapas necesitan internet.</div>
+        <button id="install-app" class="secondary-btn install-app" type="button" hidden><span class="material">download</span> Instalar app</button>
       </section>
 
       <section class="view" id="view-buscar" aria-labelledby="search-title">
         <div class="page-title"><p class="eyebrow">EXPLORA LA RED</p><h1 id="search-title">Líneas y paradas</h1><p class="muted">Encuentra tu próxima conexión.</p></div>
         <label class="search-field"><span class="material">search</span><input id="directory-search" type="search" placeholder="Línea, parada o número…" autocomplete="off"><button id="clear-search" class="icon-btn small hidden" aria-label="Limpiar"><span class="material">close</span></button></label>
-        <div class="filters" id="line-filters"><button class="filter active" data-filter="all">Todo</button><button class="filter" data-filter="lineas">Líneas</button><button class="filter" data-filter="paradas">Paradas</button></div>
-        <div class="results-label"><span id="results-count">Cargando red…</span><button class="text-action" id="refresh-directory"><span class="material">refresh</span> Actualizar</button></div>
+        <div class="filters" id="line-filters"><button class="filter active" data-filter="all" aria-pressed="true">Todo</button><button class="filter" data-filter="lineas" aria-pressed="false">Líneas</button><button class="filter" data-filter="paradas" aria-pressed="false">Paradas</button></div>
+        <div class="results-label"><span id="results-count" aria-live="polite">Cargando red…</span><button class="text-action" id="refresh-directory"><span class="material">refresh</span> Actualizar</button></div>
         <div id="directory-results" class="directory-list"></div>
       </section>
 
       <section class="view" id="view-mapa" aria-labelledby="map-title">
         <div class="page-title map-title"><div><p class="eyebrow">DESCUBRE SEVILLA</p><h1 id="map-title">Mapa de paradas</h1></div><button class="icon-btn" id="map-locate" aria-label="Ir a mi ubicación"><span class="material">my_location</span></button></div>
-        <div class="map-lines-panel"><div class="map-lines-heading"><div><p class="eyebrow">CAPAS DEL MAPA</p><strong>Mostrar líneas</strong><small id="map-line-count">0 seleccionadas</small></div><div class="map-panel-actions"><span class="bus-feed-state" id="bus-feed-state"><i></i><span>Selecciona líneas</span></span><button class="map-clear-lines" id="map-clear-lines" type="button">Limpiar</button></div></div><label class="map-line-search"><span class="material">search</span><input id="map-line-search" type="search" placeholder="Busca por número o destino…" autocomplete="off"></label><div class="map-line-options" id="map-line-options"><div class="empty-state">Conecta con la API para cargar las líneas.</div></div><p class="route-source-note" id="route-source-note">Busca y selecciona varias líneas para ver sus recorridos, paradas y autobuses.</p></div>
-        <div id="map" class="map-canvas"></div><div class="map-legend"><span><i class="legend-stop"></i>Parada TUSSAM</span><span><i class="legend-you"></i>Tu ubicación</span><span><i class="legend-bus-one"></i>Bus · sentido 1</span><span><i class="legend-bus-two"></i>Bus · sentido 2</span></div>
+        <div class="map-lines-panel"><div class="map-lines-heading"><div><p class="eyebrow">CAPAS DEL MAPA</p><strong>Mostrar líneas</strong><small id="map-line-count">0 seleccionadas</small></div><div class="map-panel-actions"><span class="bus-feed-state" id="bus-feed-state" role="status" aria-live="polite"><i></i><span>Selecciona líneas</span></span><button class="map-clear-lines" id="map-clear-lines" type="button">Limpiar</button></div></div><label class="map-line-search"><span class="material">search</span><input id="map-line-search" type="search" placeholder="Busca por número o destino…" autocomplete="off"></label><div class="map-line-options" id="map-line-options"><div class="empty-state">Conecta con la API para cargar las líneas.</div></div><p class="route-source-note" id="route-source-note">Busca y selecciona varias líneas para ver sus recorridos, paradas y autobuses.</p></div>
+        <div id="map" class="map-canvas" role="region" aria-label="Mapa interactivo de paradas, recorridos y autobuses"></div><div class="map-legend"><span><i class="legend-stop"></i>Parada TUSSAM</span><span><i class="legend-you"></i>Tu ubicación</span><span>Bus: color del sentido del recorrido</span></div>
         <p class="map-hint" id="map-hint"><span class="material">touch_app</span> Selecciona varias líneas o toca una parada para consultar sus llegadas.</p>
       </section>
 
       <section class="view" id="view-avisos" aria-labelledby="alerts-title">
         <div class="page-title"><p class="eyebrow">ESTADO DEL SERVICIO</p><h1 id="alerts-title">Avisos</h1><p class="muted">Información disponible para tu red.</p></div>
         <div class="alert-status"><span class="status-icon"><span class="material">campaign</span></span><div><strong id="alerts-heading">Avisos no disponibles en la API</strong><p>El servicio de datos conectado ofrece líneas, paradas y tiempos de llegada. No publica incidencias.</p></div></div>
-        <div class="alert-explain"><span class="material">info</span><p>Consulta los canales oficiales de TUSSAM para confirmar desvíos, incidencias y cambios de servicio.</p><a href="https://www.tussam.es/" target="_blank" rel="noreferrer">Abrir tussam.es <span class="material">open_in_new</span></a></div>
+        <div class="alert-explain"><span class="material">info</span><p>Consulta el listado oficial de avisos para ver desvíos, incidencias y cambios de servicio.</p><a href="https://www.tussam.es/es/avisos-generales" target="_blank" rel="noreferrer">Ver avisos oficiales de TUSSAM <span class="material">open_in_new</span></a></div>
+        <a class="credits-link" href="creditos.md">Créditos y licencias <span class="material">arrow_forward</span></a>
+      </section>
+
+      <section class="view" id="view-favoritas" aria-labelledby="favorites-title">
+        <button class="back-link" data-go="inicio"><span class="material">arrow_back</span> Inicio</button>
+        <div class="page-title"><p class="eyebrow">TUS ACCESOS RÁPIDOS</p><h1 id="favorites-title">Paradas favoritas</h1><p class="muted">Tus paradas guardadas en este dispositivo.</p></div>
+        <div id="all-favorites-list" class="favorite-list"></div>
+      </section>
+
+      <section class="view" id="view-creditos" aria-labelledby="credits-title">
+        <button class="back-link" data-go="avisos"><span class="material">arrow_back</span> Avisos</button>
+        <div class="page-title"><p class="eyebrow">FUENTES ABIERTAS</p><h1 id="credits-title">Créditos y licencias</h1></div>
+        <div class="credits-content"><p>Datos de líneas: <a href="https://reddelineas.tussam.es/" target="_blank" rel="noreferrer">TUSSAM / Red de Líneas TUSSAM</a>. La app es independiente y no está afiliada oficialmente con TUSSAM.</p><p>Mapa: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>. Mapa interactivo: <a href="https://leafletjs.com/" target="_blank" rel="noreferrer">Leaflet</a>.</p><p>Tipografías: Plus Jakarta Sans y JetBrains Mono (SIL OFL 1.1). Iconos: Material Symbols (Apache 2.0).</p><p>La API comunitaria <a href="https://github.com/686f6c61/API-TUSSAM" target="_blank" rel="noreferrer">API-TUSSAM</a> usa PolyForm Noncommercial 1.0.0. Revisa las condiciones completas y las fuentes de datos.</p><a class="text-action" href="creditos.md">Leer créditos y licencias completos <span class="material">open_in_new</span></a></div>
       </section>
 
       <section class="view" id="view-detalle" aria-labelledby="detail-name">
@@ -65,7 +83,7 @@
       </section>
     </main>
 
-      <nav class="bottom-nav" aria-label="Navegación principal"><button class="nav-item active" data-view="inicio"><span class="material">home</span><span>Inicio</span></button><button class="nav-item" data-view="buscar"><span class="material">search</span><span>Buscar</span></button><button class="nav-item" data-view="mapa"><span class="material">map</span><span>Mapa</span></button><button class="nav-item" data-view="avisos"><span class="material">campaign</span><span>Avisos</span></button></nav>
+      <nav class="bottom-nav" aria-label="Navegación principal"><button class="nav-item active" data-view="inicio" aria-current="page"><span class="material">home</span><span>Inicio</span></button><button class="nav-item" data-view="buscar"><span class="material">search</span><span>Buscar</span></button><button class="nav-item" data-view="mapa"><span class="material">map</span><span>Mapa</span></button><button class="nav-item" data-view="avisos"><span class="material">campaign</span><span>Avisos</span></button></nav>
   </div>
 
   <dialog id="settings-dialog" class="dialog"><form method="dialog"><div class="dialog-head"><div><p class="eyebrow">CONEXIÓN DE DATOS</p><h2>Configurar API</h2></div><button class="icon-btn small" aria-label="Cerrar"><span class="material">close</span></button></div><p class="muted dialog-copy">Introduce la URL base de una instancia de API-TUSSAM. Para desarrollo local suele ser <code>http://localhost:8081</code>.</p><label class="form-label" for="api-url">URL base</label><input id="api-url" class="form-input" type="url" placeholder="http://localhost:8081"><div class="dialog-actions"><button class="secondary-btn" value="cancel">Cancelar</button><button class="primary-btn" id="save-api" value="default">Guardar y conectar</button></div><p class="footnote">API REST no oficial. No necesita clave para consultar datos; la app solo usa endpoints públicos de lectura.</p></form></dialog>

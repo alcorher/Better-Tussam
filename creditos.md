@@ -29,6 +29,6 @@ Antes de publicar una versión comercial, confirmar por separado los permisos pa
 
 ## Atribución sugerida en la app
 
-Mantener el control de atribución de Leaflet/OpenStreetMap en el mapa y añadir en una pantalla «Créditos» o en el pie de la app:
+Mantener el control de atribución de Leaflet/OpenStreetMap en el mapa. La app incluye un acceso «Créditos y licencias» en Avisos; se puede usar este texto como atribución breve:
 
 > Datos de líneas: TUSSAM / Red de Líneas TUSSAM. Mapa: © OpenStreetMap contributors. Mapa interactivo con Leaflet. Tipografías: Plus Jakarta Sans y JetBrains Mono (SIL OFL 1.1). Iconos: Material Symbols (Apache 2.0). Aplicación independiente, sin afiliación oficial con TUSSAM.

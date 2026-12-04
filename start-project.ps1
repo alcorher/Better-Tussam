@@ -9,9 +9,22 @@ $apiRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $appRoot)) 'API-TUS
 $composeFile = Join-Path $apiRoot 'docker-compose.yml'
 $envFile = Join-Path $apiRoot '.env'
 $serverFile = Join-Path $appRoot 'server.js'
+$dockerDesktop = 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
+$requiredAppFiles = @(
+    (Join-Path $appRoot 'index.html'),
+    (Join-Path $appRoot 'manifest.webmanifest'),
+    (Join-Path $appRoot 'service-worker.js'),
+    (Join-Path $appRoot 'icons\tussam.svg')
+)
 
 if (!(Test-Path $composeFile)) {
     throw "No se encontró el backend API-TUSSAM en: $apiRoot"
+}
+
+foreach ($file in $requiredAppFiles) {
+    if (!(Test-Path $file)) {
+        throw "Falta un archivo necesario de la app actualizada: $file"
+    }
 }
 
 $docker = Get-Command docker.exe -ErrorAction SilentlyContinue
@@ -22,6 +35,33 @@ if (!$docker) {
 $node = Get-Command node.exe -ErrorAction SilentlyContinue
 if (!$node) {
     throw 'Node.js no está instalado o no está disponible en PATH.'
+}
+
+$dockerInfo = & $docker.Source info --format '{{.ServerVersion}}' 2>$null
+$dockerReady = $LASTEXITCODE -eq 0
+if (!$dockerReady) {
+    if (!(Test-Path $dockerDesktop)) {
+        throw "Docker Engine no responde y no se encontró Docker Desktop en: $dockerDesktop"
+    }
+
+    $desktopProcess = Get-Process -Name 'Docker Desktop' -ErrorAction SilentlyContinue
+    if (!$desktopProcess) {
+        Write-Host 'Iniciando Docker Desktop...'
+        Start-Process -FilePath $dockerDesktop
+    }
+
+    for ($attempt = 0; $attempt -lt 60; $attempt++) {
+        Start-Sleep -Seconds 2
+        $dockerInfo = & $docker.Source info --format '{{.ServerVersion}}' 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $dockerReady = $true
+            break
+        }
+    }
+}
+
+if (!$dockerReady) {
+    throw 'Docker Engine no inició. Abre Docker Desktop, espera a que indique que está en ejecución y vuelve a intentarlo.'
 }
 
 if (!(Test-Path $envFile)) {
@@ -88,9 +128,16 @@ $listener = Get-NetTCPConnection -LocalPort 5173 -State Listen -ErrorAction Sile
 if ($listener) {
     $existingApp = $false
     $proxyReady = $false
+    $pwaReady = $false
     try {
         $page = Invoke-WebRequest -Uri 'http://localhost:5173/' -UseBasicParsing -TimeoutSec 3
         $existingApp = $page.Content.Contains('<title>TUSSAM Sevilla')
+        $manifest = Invoke-WebRequest -Uri 'http://localhost:5173/manifest.webmanifest' -UseBasicParsing -TimeoutSec 3
+        $worker = Invoke-WebRequest -Uri 'http://localhost:5173/service-worker.js' -UseBasicParsing -TimeoutSec 3
+        $icon = Invoke-WebRequest -Uri 'http://localhost:5173/icons/tussam.svg' -UseBasicParsing -TimeoutSec 3
+        $pwaReady = $manifest.Headers['Content-Type'] -like 'application/manifest+json*' `
+            -and $worker.Headers['Content-Type'] -like 'text/javascript*' `
+            -and $icon.Headers['Content-Type'] -like 'image/svg+xml*'
     }
     catch {
         $existingApp = $false
@@ -107,15 +154,15 @@ if ($listener) {
         }
     }
 
-    if ($existingApp -and $proxyReady) {
-        Write-Host 'La app y su proxy ya están activos en http://localhost:5173'
+    if ($existingApp -and $proxyReady -and $pwaReady) {
+        Write-Host 'La app, PWA y proxy ya están activos en http://localhost:5173'
         return
     }
 
-    throw 'El puerto 5173 está ocupado por otro servidor. Detén ese proceso y vuelve a ejecutar este script.'
+    throw 'El puerto 5173 está ocupado por un servidor antiguo o incompatible. Detén ese proceso y vuelve a ejecutar este script.'
 }
 
-Write-Host 'Iniciando la app y el proxy local de posiciones. Pulsa Ctrl+C para detener el servidor web.'
+Write-Host 'Iniciando la app, la PWA y el proxy local de posiciones. Pulsa Ctrl+C para detener el servidor web.'
 & $node.Source $serverFile
 if ($LASTEXITCODE -ne 0) {
     throw "El servidor web terminó con código $LASTEXITCODE."
