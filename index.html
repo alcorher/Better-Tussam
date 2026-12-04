@@ -7,7 +7,7 @@
   <meta name="description" content="Consulta paradas, líneas y llegadas de TUSSAM en Sevilla.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/tussam.svg" type="image/svg+xml">
-  <title>TUSSAM Sevilla · Mi transporte</title>
+  <title>Better TUSSAM · Sevilla</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -18,7 +18,7 @@
 <body>
   <div class="app-shell">
     <header class="topbar">
-      <a class="brand" href="#inicio" aria-label="TUSSAM inicio"><span class="brand-mark">T</span><span>TUSSAM<span class="brand-sub">SEVILLA</span></span></a>
+      <a class="brand" href="#inicio" data-go="inicio" aria-label="Better TUSSAM, inicio"><span class="brand-mark">B</span><span>BETTER TUSSAM<span class="brand-sub">SEVILLA</span></span></a>
       <div class="live-state" role="status" aria-live="polite"><i></i><span id="connection-label">Conectando a la red</span></div>
       <button class="icon-btn" id="theme-toggle" aria-label="Activar modo claro" title="Activar modo claro"><span class="material">light_mode</span></button>
       <button class="icon-btn" id="settings-open" aria-label="Configurar API" title="Configurar API"><span class="material">tune</span></button>
@@ -79,6 +79,7 @@
         <div class="arrivals-head"><div><p class="eyebrow">EN TIEMPO REAL</p><h2>Próximas llegadas</h2></div><button class="text-action" id="refresh-arrivals"><span class="material">refresh</span> <span id="refresh-label">Actualizar</span></button></div>
         <div id="arrival-list" class="arrival-list"></div>
         <p class="timestamp" id="arrival-timestamp"></p>
+        <p class="arrival-refresh-note">Los tiempos se actualizan automáticamente cada 30 segundos mientras esta pantalla está abierta.</p>
         <div class="detail-map-link" id="detail-map-link"></div>
       </section>
     </main>
