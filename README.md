@@ -1,0 +1,52 @@
+# Better TUSSAM
+
+App web adaptable a móvil para consultar TUSSAM en Sevilla. Incluye inicio con accesos rápidos, paradas cercanas y favoritos, búsqueda de líneas y paradas, llegadas, mapa multicapa, avisos y temas claro/oscuro.
+
+## Iniciar la app
+
+Para arrancar la app y la API local juntas, abre PowerShell en esta carpeta y ejecuta:
+
+```powershell
+.\start-project.ps1
+```
+
+El script levanta la API-TUSSAM con Docker Compose, espera a que `/health` responda y sirve la app en `http://localhost:5173`, incluida la pasarela local de posiciones. Requiere Docker Desktop y Node.js, y espera encontrar el repositorio API-TUSSAM en `..\..\API-TUSSAM`. Si Python está instalado, también puedes ejecutar `python server.py` para iniciar solo la app y su pasarela.
+
+Si también cambió el código del backend, ejecuta `.\start-project.ps1 -RebuildApi`. Pulsa `Ctrl+C` para detener el servidor web. La API seguirá ejecutándose; para detenerla, ejecuta `docker compose down` desde la carpeta API-TUSSAM.
+
+## Conectar datos TUSSAM
+
+La app usa los endpoints públicos documentados en [API-TUSSAM](https://github.com/686f6c61/API-TUSSAM):
+
+- `GET /lineas` y `GET /paradas` para el catálogo.
+- `GET /lineas/{numero}/paradas` para consultar el recorrido.
+- `GET /cercanas` para paradas y llegadas alrededor de la ubicación.
+- `GET /paradas/{codigo}/tiempos` para las próximas llegadas.
+
+El trazado del mapa y sus sentidos se cargan desde las geometrías de la capa pública [TUSSAM_Lineas](https://services7.arcgis.com/jj1NqXxfLjbkZQH0/ArcGIS/rest/services/transporte_WFL1/FeatureServer/0), que también aporta el color oficial. Ambos sentidos se muestran con trazos continuos y colores diferenciados. Las paradas proceden de `GET /lineas/{numero}/paradas`; si la capa geográfica no responde o no tiene geometría, se muestran las paradas sin dibujar conexiones aproximadas.
+
+La web oficial [Red de Líneas TUSSAM](https://reddelineas.tussam.es/) usa la misma capa geográfica. El catálogo activo, las paradas ordenadas y las llegadas siguen viniendo de API-TUSSAM. Los horarios de actividad del buscador oficial no están en esta capa.
+
+En el mapa se pueden seleccionar varias líneas a la vez con el selector filtrable. Se muestran sus recorridos oficiales, sus paradas y las posiciones que comunica el feed. El icono del bus adopta el color del trazado que corresponde a su sentido; los sentidos se identifican con el dato de sentido del feed y el identificador de ruta GIS cuando está disponible. Si el bus no informa un sentido reconocible, se usa el color principal de la línea. Al quitar una selección se retiran sus buses y paradas; al quitar todas, vuelve a mostrarse el catálogo general. Desde la ficha de una línea se puede abrir directamente su capa de paradas y autobuses.
+
+La posición de los autobuses se consulta a través de `server.py`, que actúa como proxy limitado para el endpoint interno `reddelineas.tussam.es/api/infotus-ui/buses/{linea}`. La respuesta devuelve vehículos dentro de `result` y sus coordenadas en `latitudE6`/`longitudE6` (grados × 1.000.000); la app las convierte a grados decimales para situar cada bus. Este endpoint no está documentado oficialmente y puede cambiar o dejar de responder. Las líneas seleccionadas se actualizan cada 25 segundos mientras se muestra el mapa.
+
+La API enlazada es un proyecto independiente y no ofrece una instancia pública de producción en su documentación. Para usar tiempos reales, inicia esa API localmente siguiendo sus instrucciones. Por defecto la app intenta conectar con `http://localhost:8081`; también puedes cambiar la URL desde el botón de ajustes dentro de la app.
+
+Si sirves la app desde otro origen, configura `CORS_ORIGINS` en la API para permitirlo. La app solo hace llamadas de lectura y envía un identificador de dispositivo aleatorio para respetar el límite de peticiones. No guarda claves de sincronización.
+
+## Límites de los datos
+
+- Si la API o TUSSAM no responden, la app indica el error y no inventa tiempos de llegada.
+- La API no documenta un endpoint de avisos; la sección explica este límite y enlaza al sitio oficial de TUSSAM.
+- El feed de posiciones de autobús es interno/no oficial y depende del proxy local incluido en `server.py`.
+- Para que el proxy funcione hay que iniciar la app con `python server.py`; un servidor estático simple no ofrece `/proxy/buses/{linea}`.
+- El mapa usa teselas de OpenStreetMap y Leaflet desde CDN.
+
+La API-TUSSAM declara una licencia PolyForm Noncommercial 1.0.0. Revisa la licencia del repositorio antes de redistribuir o usar comercialmente ese servicio.
+
+## Licencia y créditos
+
+El código original de esta aplicación se distribuye bajo la licencia [MIT](LICENSE). Esta licencia no cubre marcas ni datos de TUSSAM, el software de API-TUSSAM, los datos de OpenStreetMap ni las bibliotecas, fuentes o servicios externos. Consulta [créditos y licencias](creditos.md) para sus atribuciones y condiciones.
+
+Los diseños HTML de referencia y el documento de sistema visual no se incluyen en este repositorio porque sus créditos no identifican una licencia de redistribución verificable. Esta aplicación es independiente y no está afiliada a TUSSAM.

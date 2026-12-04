@@ -1,0 +1,325 @@
+(() => {
+  'use strict';
+  const $ = (q, root = document) => root.querySelector(q);
+  const $$ = (q, root = document) => [...root.querySelectorAll(q)];
+  const store = {
+    get(key, fallback) { try { const value = localStorage.getItem(`tussam.${key}`); return value === null ? fallback : JSON.parse(value); } catch { return fallback; } },
+    set(key, value) { try { localStorage.setItem(`tussam.${key}`, JSON.stringify(value)); } catch { /* storage may be disabled */ } }
+  };
+  const state = {
+    api: store.get('api', 'http://localhost:8081'), stops: [], lines: [], nearby: [], favorites: store.get('favorites', []),
+    selected: null, filter: 'all', query: '', location: null, map: null, markers: [], mapReady: false, toastTimer: null,
+    route: null, mapRoutes: new Map(), mapLineIntent: new Set(), lineMetadata: new Map(), theme: store.get('theme','dark'), busMarkers: new Map(), busTimer: null
+  };
+  const sevilla = { lat: 37.3891, lon: -5.9845 };
+  const officialLineLayer = 'https://services7.arcgis.com/jj1NqXxfLjbkZQH0/ArcGIS/rest/services/transporte_WFL1/FeatureServer/0/query';
+  const deviceId = store.get('deviceId', crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
+  store.set('deviceId', deviceId);
+
+  const safe = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+  const lineKind = (n) => /^T/i.test(n) ? 'tram' : /^[CE]/i.test(n) ? 'circular' : '';
+  const lineKey = value => String(value??'').trim().toLocaleUpperCase('es').replace(/^0+(?=\d)/,'');
+  const lineColor = (line) => {
+    const key=lineKey(line?.numero??line?.linea??line?.LabelLinea);
+    const official = state.lineMetadata.get(key)?.color ?? line?.color ?? line?.color_hex ?? line?.colorHex ?? line?.colorLinea;
+    if (typeof official === 'string' && (window.CSS?.supports?.('color', official) ?? /^#[\da-f]{3,8}$/i.test(official))) return official;
+    return lineKind(line?.numero ?? line?.linea) === 'tram' ? '#d97706' : lineKind(line?.numero ?? line?.linea) === 'circular' ? '#2563eb' : '#d9232e';
+  };
+  const lineTextColor = color => {const hex=String(color||'').match(/^#([\da-f]{3}|[\da-f]{6})$/i);if(!hex)return '#fff';const value=hex[1].length===3?hex[1].split('').map(v=>v+v).join(''):hex[1];const [r,g,b]=[0,2,4].map(i=>parseInt(value.slice(i,i+2),16));return (r*299+g*587+b*114)/1000>158?'#202734':'#fff';};
+  const alternateDirectionColor = color => {
+    const match=String(color||'').match(/^#([\da-f]{6})$/i);if(!match)return '#2867d8';
+    const [r,g,b]=[0,2,4].map(i=>parseInt(match[1].slice(i,i+2),16)/255),max=Math.max(r,g,b),min=Math.min(r,g,b);let h=0,s=0,l=(max+min)/2;
+    if(max!==min){const d=max-min;s=d/(1-Math.abs(2*l-1));switch(max){case r:h=((g-b)/d+(g<b?6:0))/6;break;case g:h=((b-r)/d+2)/6;break;default:h=((r-g)/d+4)/6;}}
+    h=(h*360+210)%360;s=Math.max(.68,s);l=Math.min(.52,Math.max(.38,l));const c=(1-Math.abs(2*l-1))*s,x=c*(1-Math.abs((h/60)%2-1)),m=l-c/2;let rgb=h<60?[c,x,0]:h<120?[x,c,0]:h<180?[0,c,x]:h<240?[0,x,c]:h<300?[x,0,c]:[c,0,x];return `#${rgb.map(v=>Math.round((v+m)*255).toString(16).padStart(2,'0')).join('')}`;
+  };
+  const normalizeBase = (value) => value.trim().replace(/\/+$/, '');
+  async function loadOfficialLineColors() {
+    const params=new URLSearchParams({where:'1=1',outFields:'LabelLinea,Color,NombreLine',returnGeometry:'false',f:'json'});
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),9000);
+    try {const response=await fetch(`${officialLineLayer}?${params}`,{signal:controller.signal,headers:{Accept:'application/json'}});if(!response.ok)throw new Error(`ArcGIS HTTP ${response.status}`);const data=await response.json();if(data.error)throw new Error(data.error.message||'ArcGIS no disponible');for(const feature of data.features||[]){const attributes=feature.attributes||{},key=lineKey(attributes.LabelLinea),color=attributes.Color;if(key&&!state.lineMetadata.has(key))state.lineMetadata.set(key,{color:typeof color==='string'&&window.CSS?.supports?.('color',color)?color:null,name:attributes.NombreLine||''});}return state.lineMetadata.size>0;}catch{return false;}finally{clearTimeout(timer);}
+  }
+  function applyTheme() {
+    document.body.dataset.theme=state.theme;
+    const light=state.theme==='light';$('#theme-toggle').setAttribute('aria-label',light?'Activar modo oscuro':'Activar modo claro');$('#theme-toggle').title=light?'Activar modo oscuro':'Activar modo claro';$('#theme-toggle .material').textContent=light?'dark_mode':'light_mode';$('meta[name="theme-color"]').content=light?'#f4f6fa':'#0f1115';
+  }
+  function toast(message) { const el = $('#toast'); el.textContent = message; el.classList.add('show'); clearTimeout(state.toastTimer); state.toastTimer = setTimeout(() => el.classList.remove('show'), 2600); }
+  function endpoint(path) { return `${normalizeBase(state.api)}${path}`; }
+  async function api(path, timeout = 12000) {
+    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch(endpoint(path), { signal: controller.signal, headers: { 'X-Device-ID': deviceId, Accept: 'application/json' } });
+      if (!response.ok) { let detail = ''; try { detail = (await response.json()).detail || ''; } catch {} throw new Error(detail || `HTTP ${response.status}`); }
+      return await response.json();
+    } finally { clearTimeout(timer); }
+  }
+  const asArray = (value) => Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : Array.isArray(value?.results) ? value.results : [];
+  const distance = (a, b) => { const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r; const h = Math.sin(dLat/2)**2 + Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dLon/2)**2; return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1-h)); };
+  const stopDistance = (stop, origin) => Number.isFinite(+stop.distancia) ? +stop.distancia : distance(origin, { lat:+stop.latitud, lon:+stop.longitud });
+  function setConnection(kind, text) { const el = $('.live-state'); el.className = `live-state ${kind}`; $('#connection-label').textContent = text; }
+  function renderStop(stop, meters, extraClass = '') {
+    const address = stop.direccion_completa || [stop.calle, stop.numero].filter(Boolean).join(' ') || stop.municipio || 'Sevilla';
+    return `<button class="stop-card ${extraClass}" data-stop="${safe(stop.codigo)}"><span class="stop-symbol"><span class="material">location_on</span></span><span class="stop-copy"><span class="stop-name">${safe(stop.nombre || `Parada ${stop.codigo}`)}</span><span class="stop-meta">#${safe(stop.codigo)} · ${safe(address)}</span></span>${Number.isFinite(meters) ? `<span class="stop-distance">${Math.round(meters)} m</span>` : '<span class="material chevron">chevron_right</span>'}</button>`;
+  }
+  function renderHomeStops() {
+    const origin = state.location || sevilla;
+    const nearbyHeading = $('#nearby-heading');
+    if (nearbyHeading) nearbyHeading.textContent = state.location ? 'Paradas cerca de ti' : 'Paradas en el centro';
+    const list = state.nearby.length ? state.nearby : state.stops.map(stop => ({ ...stop, distancia: stopDistance(stop, origin) })).sort((a,b) => a.distancia-b.distancia).slice(0,4);
+    $('#nearby-list').innerHTML = list.length ? list.slice(0,4).map(s => renderStop(s, +s.distancia)).join('') : `<div class="empty-state"><span class="material">wifi_off</span>No se han podido cargar las paradas.<br>Revisa la conexión con la API.</div>`;
+    const favorites = state.favorites.map(code => state.stops.find(s => String(s.codigo) === String(code))).filter(Boolean);
+    $('#favorites-list').innerHTML = favorites.length ? favorites.slice(0,3).map(s => renderStop(s, NaN, 'favorite-card')).join('') : `<div class="home-empty"><span class="material">star</span><span>${state.stops.length?'Aún no tienes paradas favoritas.':'Conecta con la API para consultar tus paradas favoritas.'}</span><button class="text-action" data-go="buscar">Buscar paradas <span class="material">arrow_forward</span></button></div>`;
+    if (state.location) $('#locate-btn').innerHTML = '<span class="material">my_location</span> Cerca de mí';
+  }
+  function lineMatches(line) { const n = String(line.numero || line.linea || ''); const name = line.nombre || ''; const kind = lineKind(n); const query = state.query.toLocaleLowerCase('es').replace(/^#/, ''); return (!query || `${n} ${name}`.toLocaleLowerCase('es').includes(query)) && (state.filter !== 'lineas' || true) && (!state.filter || state.filter === 'all' || state.filter === 'lineas'); }
+  function stopMatches(stop) { const query = state.query.toLocaleLowerCase('es').replace(/^#/, ''); const combined = `${stop.codigo} ${stop.nombre} ${stop.direccion_completa || ''} ${stop.calle || ''}`.toLocaleLowerCase('es'); return (!query || combined.includes(query)) && (state.filter === 'all' || state.filter === 'paradas'); }
+  function renderDirectory() {
+    const results = [];
+    if (state.filter !== 'paradas') state.lines.filter(lineMatches).forEach(line => {
+      const num = String(line.numero || line.linea || '');
+      results.push({ type:'line', html:`<button class="line-card" data-line="${safe(num)}"><span class="line-badge ${lineKind(num)}" style="background:${safe(lineColor(line))};color:${lineTextColor(lineColor(line))}">${safe(num)}</span><span class="stop-copy"><span class="stop-name">${safe(line.nombre || `Línea ${num}`)}</span><span class="stop-meta">Línea TUSSAM · ver recorrido y paradas</span></span><span class="material chevron">chevron_right</span></button>` });
+    });
+    if (state.filter !== 'lineas') state.stops.filter(stopMatches).slice(0,120).forEach(stop => results.push({ type:'stop', html:renderStop(stop, NaN) }));
+    $('#results-count').textContent = `${results.length}${state.filter === 'paradas' && results.length === 120 ? '+' : ''} ${state.filter === 'lineas' ? 'líneas' : state.filter === 'paradas' ? 'paradas' : 'resultados'}`;
+    $('#directory-results').innerHTML = results.length ? results.map(x=>x.html).join('') : `<div class="empty-state"><span class="material">search_off</span>No hay resultados para esta búsqueda.</div>`;
+  }
+  async function loadCatalog() {
+    try {
+      const [lines, stops] = await Promise.all([api('/lineas'), api('/paradas'), loadOfficialLineColors()]);
+      state.lines = asArray(lines).map(line=>{const metadata=state.lineMetadata.get(lineKey(line.numero||line.linea));return {...line,nombre:line.nombre||metadata?.name||line.nombre,color:metadata?.color||line.color};}); state.stops = asArray(stops);
+      if (!state.lines.length && !state.stops.length) throw new Error('La API no contiene líneas ni paradas.');
+      setConnection('connected', `${state.lines.length} líneas · ${state.stops.length} paradas`);
+      $('#api-note').innerHTML = '<span class="material">verified</span><span>Datos de la API configurada. Las llegadas muestran el estado real devuelto por el servicio y pueden usar caché reciente.</span>';
+      renderHomeStops(); renderDirectory(); renderMapLineOptions(); if (state.mapReady) renderMapMarkers();
+      return true;
+    } catch (error) {
+      setConnection('error', error.name === 'AbortError' ? 'API sin respuesta' : 'API sin conexión');
+      $('#nearby-list').innerHTML = `<div class="empty-state"><span class="material">wifi_off</span>No se ha podido conectar con la API.<br>${safe(error.message || 'Comprueba la URL y CORS.')}</div>`;
+      $('#directory-results').innerHTML = `<div class="empty-state"><span class="material">cloud_off</span>No se pudo cargar el catálogo.<br>Abre Configurar API para revisar la dirección del servicio.</div>`;
+      $('#results-count').textContent = 'Sin conexión';
+      renderHomeStops(); renderMapLineOptions();
+      return false;
+    }
+  }
+  function view(name) {
+    const section = name === 'inicio' ? 'home' : name;
+    $$('.view').forEach(el => el.classList.toggle('active', el.id === `view-${section}`));
+    $$('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.view === name));
+    if(name!=='mapa'&&state.busTimer){clearInterval(state.busTimer);state.busTimer=null;}
+    if (name === 'mapa') { renderMapLineOptions(); initMap(); if(state.mapRoutes.size){if(!state.busTimer)state.busTimer=setInterval(refreshBusPositions,25000);refreshBusPositions();} }
+    window.scrollTo({ top:0, behavior:'smooth' });
+  }
+  function openStop(stop) {
+    if (!stop) return;
+    state.selected = stop;
+    $('#detail-name').textContent = stop.nombre || `Parada ${stop.codigo}`;
+    $('#detail-code').textContent = `#${stop.codigo}`;
+    $('#detail-address').textContent = stop.direccion_completa || [stop.calle, stop.numero].filter(Boolean).join(' ') || 'Sevilla';
+    const isFav = state.favorites.includes(String(stop.codigo));
+    $('#detail-favorite').classList.toggle('is-fav', isFav); $('#detail-favorite').setAttribute('aria-label', isFav ? 'Quitar de favoritas' : 'Añadir a favoritas');
+    $('#detail-favorite .material').textContent = isFav ? 'star' : 'star';
+    $('#arrival-list').innerHTML = `<div class="skeleton"></div><div class="skeleton"></div>`;
+    $('#arrival-timestamp').textContent = 'Consultando el servicio…'; $('#arrival-timestamp').className = 'timestamp';
+    const lat = +stop.latitud, lon = +stop.longitud;
+    $('#detail-map-link').innerHTML = Number.isFinite(lat) && Number.isFinite(lon) ? `<a class="text-action" target="_blank" rel="noreferrer" href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=18/${lat}/${lon}"><span class="material">map</span> Ver esta parada en el mapa</a>` : '';
+    view('detalle'); loadArrivals(stop);
+  }
+  async function loadArrivals(stop = state.selected) {
+    if (!stop) return;
+    const stamp = new Date();
+    try {
+      const data = await api(`/paradas/${encodeURIComponent(stop.codigo)}/tiempos`);
+      const times = Array.isArray(data) ? data : (data.tiempos || data.items || []);
+      if (data.upstream_status === 'unavailable') {
+        $('#arrival-list').innerHTML = `<div class="arrival-empty"><span class="material">cloud_off</span>El servicio de TUSSAM no está disponible ahora.<br>Inténtalo de nuevo en unos segundos.</div>`;
+        $('#arrival-timestamp').textContent = data.upstream_detail || 'No se han recibido tiempos de llegada.'; $('#arrival-timestamp').className = 'timestamp error'; return;
+      }
+      if (!times.length) $('#arrival-list').innerHTML = `<div class="arrival-empty"><span class="material">hourglass_empty</span>No hay llegadas estimadas para esta parada en este momento.</div>`;
+      else $('#arrival-list').innerHTML = times.sort((a,b)=>(a.tiempo_minutos ?? 999)-(b.tiempo_minutos ?? 999)).map(t => {
+        const n = t.linea || t.numero || '?'; const mins = Number(t.tiempo_minutos); const label = !Number.isFinite(mins) ? '—' : mins <= 0 ? 'En parada' : mins === 1 ? '1 min' : `${mins} min`;
+        const dist = Number(t.distancia_metros); const details = [Number.isFinite(dist) ? `${dist} m` : '', t.sentido ? `Sentido ${t.sentido === 1 ? 'ida' : 'vuelta'}` : ''].filter(Boolean).join(' · ');
+        const badgeColor=t.color || lineColor({numero:n});
+        return `<div class="arrival-card"><span class="arrival-line ${lineKind(n)}" style="background:${safe(badgeColor)};color:${lineTextColor(badgeColor)}">${safe(n)}</span><span class="arrival-copy"><span class="arrival-destination">${safe(t.destino || 'Destino no disponible')}</span><span class="arrival-sub">${details || (data.stale ? 'Último dato en caché' : 'Estimación TUSSAM')}</span></span><span class="arrival-time ${mins > 0 && mins <= 3 ? 'soon' : ''}">${label}${data.stale ? '<small>caché</small>' : ''}</span></div>`;
+      }).join('');
+      $('#arrival-timestamp').textContent = `${data.stale ? 'Dato en caché · ' : ''}Consulta ${stamp.toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'})}`;
+      $('#arrival-timestamp').className = 'timestamp';
+    } catch (error) {
+      $('#arrival-list').innerHTML = `<div class="arrival-empty"><span class="material">wifi_off</span>No se han podido consultar las llegadas.<br>Comprueba la conexión o vuelve a intentarlo.</div>`;
+      $('#arrival-timestamp').textContent = error.message || 'Error de conexión'; $('#arrival-timestamp').className = 'timestamp error';
+    }
+  }
+  function toggleFavorite() {
+    if (!state.selected) return;
+    const code = String(state.selected.codigo);
+    state.favorites = state.favorites.includes(code) ? state.favorites.filter(x => x !== code) : [code, ...state.favorites];
+    store.set('favorites', state.favorites); renderHomeStops();
+    const active = state.favorites.includes(code); $('#detail-favorite').classList.toggle('is-fav', active); $('#detail-favorite').setAttribute('aria-label', active ? 'Quitar de favoritas' : 'Añadir a favoritas'); toast(active ? 'Parada guardada en favoritos' : 'Parada eliminada de favoritos');
+  }
+  function initMap() {
+    if (!window.L) { $('#map').innerHTML = '<div class="empty-state">No se ha podido cargar el mapa. Comprueba tu conexión a internet.</div>'; return; }
+    if (!state.map) {
+      state.map = L.map('map', { zoomControl:false }).setView([sevilla.lat,sevilla.lon],14);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(state.map);
+      L.control.zoom({position:'bottomright'}).addTo(state.map);
+      state.mapReady = true;
+    }
+    setTimeout(() => state.map.invalidateSize(),120); renderMapMarkers();
+  }
+  function renderMapLineOptions() {
+    const root=$('#map-line-options');if(!root)return;
+    const query=($('#map-line-search')?.value||'').trim().toLocaleLowerCase('es');
+    const lines=state.lines.filter(line=>`${line.numero||line.linea||''} ${line.nombre||''}`.toLocaleLowerCase('es').includes(query)).sort((a,b)=>{const aNumber=String(a.numero||a.linea||''),bNumber=String(b.numero||b.linea||'');return Number(state.mapLineIntent.has(bNumber))-Number(state.mapLineIntent.has(aNumber))||aNumber.localeCompare(bNumber,'es',{numeric:true});});
+    const count=state.mapLineIntent.size;$('#map-line-count').textContent=`${count} ${count===1?'línea seleccionada':'líneas seleccionadas'}`;$('#map-clear-lines').disabled=!count;
+    root.innerHTML=lines.length?lines.map(line=>{const number=String(line.numero||line.linea||'');const active=state.mapLineIntent.has(number);return `<label class="map-line-option"><input type="checkbox" data-map-line="${safe(number)}" ${active?'checked':''}><span class="map-line-dot" style="--line-color:${safe(lineColor(line))}"></span><span class="map-line-copy"><strong>${safe(number)}</strong><small>${safe(line.nombre||`Línea ${number}`)}</small></span></label>`;}).join(''):'<div class="empty-state">No hay líneas que coincidan. Comprueba la conexión de la API.</div>';
+  }
+  function renderMapMarkers() {
+    if (!state.map || !window.L) return;
+    state.markers.forEach(m => state.map.removeLayer(m)); state.markers=[];
+    const routeCodes = state.mapRoutes.size ? new Set([...state.mapRoutes.values()].flatMap(r=>r.stops.map(s=>String(s.codigo)))) : null;
+    const valid = state.stops.filter(s => (!routeCodes || routeCodes.has(String(s.codigo))) && Number.isFinite(+s.latitud) && Number.isFinite(+s.longitud));
+    if(routeCodes) valid.length=0; // Selected route layers draw their own stops in route colors.
+    const stops = state.location ? valid.map(s=>({...s, _distance:distance(state.location,{lat:+s.latitud,lon:+s.longitud})})).filter(s=>s._distance<1800).slice(0,150) : valid;
+    stops.forEach(stop => {
+      const marker=L.circleMarker([+stop.latitud,+stop.longitud],{radius:5,weight:1,color:'#f7d8da',fillColor:'#d9232e',fillOpacity:.95});
+      marker.bindPopup(`<div class="map-popup"><strong>${safe(stop.nombre || `Parada ${stop.codigo}`)}</strong><small>#${safe(stop.codigo)}</small><br><button data-map-stop="${safe(stop.codigo)}">Ver llegadas</button></div>`).addTo(state.map);
+      marker.on('popupopen',ev=>{const btn=ev.popup.getElement().querySelector('[data-map-stop]');btn?.addEventListener('click',()=>openStop(state.stops.find(s=>String(s.codigo)===String(btn.dataset.mapStop))));});
+      state.markers.push(marker);
+    });
+    if (state.location) { const you=L.circleMarker([state.location.lat,state.location.lon],{radius:7,weight:2,color:'#fff',fillColor:'#45a4ff',fillOpacity:1}).bindPopup('Tu ubicación').addTo(state.map);state.markers.push(you);state.map.setView([state.location.lat,state.location.lon],15); }
+  }
+  async function fetchOfficialRouteGeometry(route) {
+    if(route.geometry)return route.geometry;
+    const label=/^\d{1,2}$/.test(route.number)?route.number.padStart(2,'0'):route.number.toUpperCase();
+    const params=new URLSearchParams({where:`LabelLinea='${label}'`,outFields:'LabelLinea,DestinoRut,Color,NombreLine,NombreRuta,Ruta',returnGeometry:'true',outSR:'4326',f:'geojson'});
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+    try {const response=await fetch(`${officialLineLayer}?${params}`,{signal:controller.signal,headers:{Accept:'application/geo+json, application/json'}});if(!response.ok)throw new Error(`GIS HTTP ${response.status}`);const data=await response.json();if(data.error)throw new Error(data.error.message||'Servicio de recorridos no disponible');route.geometry=data;return data;}finally{clearTimeout(timer);}
+  }
+  function clearBusMarkers(lineNumber) { if(!lineNumber&&state.busTimer){clearInterval(state.busTimer);state.busTimer=null;} for(const [id,marker] of state.busMarkers){if(!lineNumber||id.startsWith(`${lineNumber}:`)){state.map?.removeLayer(marker);state.busMarkers.delete(id);}} }
+  function setBusFeed(kind,text){const badge=$('#bus-feed-state');badge.className=`bus-feed-state ${kind}`;badge.querySelector('span').textContent=text;}
+  function busRecords(data) {
+    if(Array.isArray(data)) return data;
+    if(data?.features) return data.features.map(f=>({...f.properties,geometry:f.geometry}));
+    for(const key of ['result','buses','vehiculos','vehículos','vehicles','data','resultado','results']) if(Array.isArray(data?.[key])) return data[key];
+    return data && typeof data==='object' ? [data] : [];
+  }
+  function busPosition(bus) {
+    const point=bus.geometry?.coordinates || bus.position?.coordinates || bus.posicion || bus.location || bus.ubicacion || bus.coordenadas;
+    const rawLatE6=bus.latitudE6 ?? bus.latitudeE6, rawLonE6=bus.longitudE6 ?? bus.longitudeE6;
+    const latE6=rawLatE6==null?NaN:Number(rawLatE6), lonE6=rawLonE6==null?NaN:Number(rawLonE6);
+    let lat=Number.isFinite(latE6)?latE6/1_000_000:Number(bus.latitud ?? bus.latitude ?? bus.lat ?? bus.LAT ?? bus.LATITUD ?? bus.y ?? point?.lat ?? point?.latitud ?? point?.latitude ?? (Array.isArray(point)?point[1]:undefined));
+    let lon=Number.isFinite(lonE6)?lonE6/1_000_000:Number(bus.longitud ?? bus.longitude ?? bus.lon ?? bus.LON ?? bus.LONGITUD ?? bus.lng ?? bus.x ?? point?.lon ?? point?.longitud ?? point?.lng ?? point?.longitude ?? (Array.isArray(point)?point[0]:undefined));
+    if(bus.geometry?.coordinates && Number.isFinite(lat) && Number.isFinite(lon)) { lon=Number(bus.geometry.coordinates[0]);lat=Number(bus.geometry.coordinates[1]); }
+    if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180) return null;
+    return [lat,lon];
+  }
+  function busDirection(bus) {
+    const raw=bus.sentido??bus.direction??bus.direccion??bus.sentidoNombre??bus.directionName??bus.destino??bus.DestinoRut;
+    if(raw==null)return '';
+    const value=String(raw).trim().toLocaleLowerCase('es');
+    if(value==='1'||/\b(ida|salida|outbound)\b/.test(value))return '1';
+    if(value==='2'||/\b(vuelta|regreso|inbound)\b/.test(value))return '2';
+    return '';
+  }
+  async function refreshBusPositions() {
+    if(!state.mapRoutes.size||!state.map) return;
+    let total=0,errors=0;
+    for(const route of state.mapRoutes.values()){
+      try {
+      const response=await fetch(`/proxy/buses/${encodeURIComponent(route.number)}`,{headers:{Accept:'application/json'},cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.detail||`HTTP ${response.status}`);
+        if(!state.mapRoutes.has(route.number))continue;
+        const current=new Set(),records=busRecords(data);
+        records.forEach((bus,index)=>{if(!state.mapRoutes.has(route.number))return;const pos=busPosition(bus);if(!pos)return;const id=`${route.number}:${bus.vehiculo??bus.vehicle??bus.idVehiculo??bus.coche??bus.id??index}`;current.add(id);total++;
+          const sense=busDirection(bus);const busColor=route.directionColors?.[sense]||route.color;const icon=L.divIcon({className:'',html:`<span class="bus-marker" style="--line-color:${busColor}">directions_bus</span>`,iconSize:[34,34],iconAnchor:[17,17]});const label=bus.vehiculo??bus.vehicle??bus.coche??bus.id??`Bus ${index+1}`;const detail=[sense?`Sentido ${sense}`:'',bus.hora??bus.timestamp??bus.actualizado?`Actualizado ${bus.hora??bus.timestamp??bus.actualizado}`:'Posición comunicada por TUSSAM'].filter(Boolean).join(' · ');let marker=state.busMarkers.get(id);
+          if(marker){marker.setLatLng(pos);marker.setIcon(icon);marker.setPopupContent(`<div class="bus-popup"><strong>Línea ${safe(route.number)} · Bus ${safe(label)}</strong><span>${safe(detail)}</span></div>`);}else{marker=L.marker(pos,{icon,zIndexOffset:1000}).bindPopup(`<div class="bus-popup"><strong>Línea ${safe(route.number)} · Bus ${safe(label)}</strong><span>${safe(detail)}</span></div>`).addTo(state.map);state.busMarkers.set(id,marker);}
+        });
+        for(const [id,marker] of state.busMarkers)if(id.startsWith(`${route.number}:`)&&!current.has(id)){state.map.removeLayer(marker);state.busMarkers.delete(id);}
+      }catch{errors++;clearBusMarkers(route.number);}
+    }
+    setBusFeed(total?'live':errors?'warn':'warn',total?`${total} bus${total===1?'':'es'} en mapa`:errors?'Posiciones no disponibles':'Sin buses activos ahora');
+  }
+  async function enableMapLine(number,name,stops) {
+    number=String(number);state.mapLineIntent.add(number);if(state.mapRoutes.has(number))return;
+    setBusFeed('',`Cargando línea ${number}…`);
+    try { stops=stops||asArray(await api(`/lineas/${encodeURIComponent(number)}/paradas`));if(!stops.length)throw new Error('No hay paradas para esta línea.'); }
+    catch(error){setBusFeed('warn',`No se pudo cargar ${number}`);renderMapLineOptions();toast(`No se pudo cargar la línea ${number}: ${error.message}`);return;}
+    if(!state.mapLineIntent.has(number))return;
+    if(state.mapRoutes.has(number))return;
+    state.stops=mergeByCode(state.stops,stops);const meta=state.lines.find(x=>String(x.numero||x.linea)===number);const route={number,name:name||meta?.nombre||`Línea ${number}`,stops,color:lineColor(meta||{numero:number}),layer:L.layerGroup().addTo(state.map)};state.mapRoutes.set(number,route);
+    renderMapLineOptions();renderMapMarkers();await drawMapLine(route);if(!state.mapRoutes.has(number))return;if(!state.busTimer)state.busTimer=setInterval(refreshBusPositions,25000);await refreshBusPositions();
+  }
+  function disableMapLine(number){number=String(number);state.mapLineIntent.delete(number);const route=state.mapRoutes.get(number);if(route){state.map.removeLayer(route.layer);state.mapRoutes.delete(number);}clearBusMarkers(number);renderMapLineOptions();renderMapMarkers();if(!state.mapRoutes.size){clearBusMarkers();setBusFeed('','Selecciona líneas');$('#route-source-note').textContent='Selecciona una o varias líneas para ver sus paradas, recorridos y autobuses disponibles.';}}
+  async function drawMapLine(route) {
+    const mapLayer=route.layer;if(!mapLayer)return;
+    let geometry=null,error=null;
+    try{geometry=await fetchOfficialRouteGeometry(route);}catch(cause){error=cause;}
+    if(!state.mapRoutes.has(route.number))return;
+    const directions=new Map();
+    for(const feature of geometry?.features||[]){const properties=feature.properties||{},key=String(properties.DestinoRut||properties.NombreRuta||properties.Ruta||'Recorrido');if(!directions.has(key))directions.set(key,[]);directions.get(key).push(feature);}
+    const orderedDirections=[...directions.entries()].sort(([a],[b])=>a.localeCompare(b,'es'));const bounds=L.latLngBounds();
+    route.directionColors={};
+    orderedDirections.forEach(([destination,features],index)=>{const officialColor=features.find(f=>/^#[\da-f]{6}$/i.test(f.properties?.Color||''))?.properties?.Color||route.color;const color=index===0?officialColor:alternateDirectionColor(officialColor);const routeId=String(features[0]?.properties?.Ruta||'');const routeSense=/[12]$/.test(routeId)?routeId.slice(-1):String(index+1);route.directionColors[routeSense]=color;const layer=L.geoJSON({type:'FeatureCollection',features},{style:()=>({color,weight:6,opacity:.95,lineCap:'round',lineJoin:'round'})}).addTo(mapLayer);if(layer.getBounds().isValid())bounds.extend(layer.getBounds());});
+    if(bounds.isValid()&&state.mapRoutes.size===1)state.map.fitBounds(bounds.pad(.1));
+    route.stops.filter(s=>Number.isFinite(+s.latitud)&&Number.isFinite(+s.longitud)).forEach(stop=>{const marker=L.circleMarker([+stop.latitud,+stop.longitud],{radius:5,weight:2,color:'#fff',fillColor:route.color,fillOpacity:.98}).bindPopup(`<div class="route-stop-popup"><strong>${safe(stop.nombre||`Parada ${stop.codigo}`)}</strong><span>#${safe(stop.codigo)} · Línea ${safe(route.number)}</span><br><button data-map-route-stop="${safe(stop.codigo)}">Ver llegadas</button></div>`).addTo(mapLayer);marker.on('popupopen',ev=>{ev.popup.getElement().querySelector('[data-map-route-stop]')?.addEventListener('click',()=>openStop(state.stops.find(s=>String(s.codigo)===String(stop.codigo))||stop));});});
+    $('#route-source-note').textContent=orderedDirections.length?`Línea ${route.number}: recorrido oficial por sentido; ida y vuelta aparecen con trazo continuo y colores distintos. Las paradas proceden de API-TUSSAM.`:error?`Línea ${route.number}: el recorrido oficial no está disponible ahora; mostramos solo sus paradas para evitar inventar conexiones. No se pudo consultar la geometría GIS.`:`Línea ${route.number}: la capa oficial no publica geometría. Mostramos solo las paradas para evitar inventar el trazado.`;
+  }
+  async function openRouteOnMap() {
+    if(!state.route)return;
+    view('mapa');await enableMapLine(state.route.number,state.route.name,state.route.stops);
+    $('#map-hint').textContent='Las líneas seleccionadas muestran sus paradas y los autobuses comunicados por el servicio.';
+  }
+  async function locate() {
+    if (!navigator.geolocation) { toast('Este navegador no permite usar la ubicación'); return; }
+    toast('Solicitando tu ubicación…');
+    navigator.geolocation.getCurrentPosition(async pos => {
+      state.location={lat:pos.coords.latitude,lon:pos.coords.longitude};
+      try {
+        const data=await api(`/cercanas?lat=${state.location.lat}&lon=${state.location.lon}&radio=1200&max_paradas=5`);
+        state.nearby=Array.isArray(data.paradas)?data.paradas:[];
+        for(const s of state.nearby) if(!state.stops.some(x=>String(x.codigo)===String(s.codigo))) state.stops.push(s);
+        renderHomeStops();if(state.mapReady)renderMapMarkers();toast('Paradas cercanas actualizadas');
+      } catch(error) { renderHomeStops();toast(`Ubicación obtenida, pero no se pudo consultar la API: ${error.message}`); }
+    },error=>toast(error.code===1?'Permite el acceso a la ubicación para buscar paradas cercanas.':'No se pudo obtener tu ubicación.'),{enableHighAccuracy:true,timeout:12000,maximumAge:60000});
+  }
+  function renderClock(){ $('#clock').textContent=new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}); }
+
+  $$('.nav-item').forEach(btn=>btn.addEventListener('click',()=>view(btn.dataset.view)));
+  document.addEventListener('click',e=>{const btn=e.target.closest('[data-go]');if(!btn)return;view(btn.dataset.go);if(btn.dataset.go==='buscar')$('#directory-search').focus();});
+  $('#settings-open').addEventListener('click',()=>{$('#api-url').value=state.api;$('#settings-dialog').showModal();});
+  $('#save-api').addEventListener('click',async e=>{e.preventDefault();const url=normalizeBase($('#api-url').value);if(!/^https?:\/\//i.test(url)){toast('Escribe una URL http o https válida');return;}state.api=url;store.set('api',url);$('#settings-dialog').close();state.stops=[];state.lines=[];state.nearby=[];await loadCatalog();toast(state.lines.length?'Conexión actualizada':'No se pudo conectar con esa API');});
+  $('#directory-search').addEventListener('input',e=>{state.query=e.target.value;$('#clear-search').classList.toggle('hidden',!state.query);renderDirectory();});
+  $('#clear-search').addEventListener('click',()=>{$('#directory-search').value='';state.query='';$('#clear-search').classList.add('hidden');renderDirectory();$('#directory-search').focus();});
+  $$('#line-filters .filter').forEach(btn=>btn.addEventListener('click',()=>{$$('#line-filters .filter').forEach(x=>x.classList.toggle('active',x===btn));state.filter=btn.dataset.filter;renderDirectory();}));
+  $('#refresh-directory').addEventListener('click',async()=>{await loadCatalog();toast('Catálogo actualizado');});
+  $('#nearby-list').addEventListener('click',e=>{const btn=e.target.closest('[data-stop]');if(btn)openStop(state.stops.find(s=>String(s.codigo)===String(btn.dataset.stop))||state.nearby.find(s=>String(s.codigo)===String(btn.dataset.stop)));});
+  $('#favorites-list').addEventListener('click',e=>{const btn=e.target.closest('[data-stop]');if(btn)openStop(state.stops.find(s=>String(s.codigo)===String(btn.dataset.stop)));});
+  $('#directory-results').addEventListener('click',async e=>{
+    const mapRoute=e.target.closest('#show-line-map');
+    if(mapRoute){await openRouteOnMap();return;}
+    const stopBtn=e.target.closest('[data-stop]');
+    if(stopBtn){const stop=state.stops.find(s=>String(s.codigo)===String(stopBtn.dataset.stop));openStop(stop);return;}
+    const lineBtn=e.target.closest('[data-line]');
+    if(lineBtn){
+      const number=lineBtn.dataset.line;const match=state.lines.find(x=>String(x.numero)===number);
+      try{
+        const stops=asArray(await api(`/lineas/${encodeURIComponent(number)}/paradas`));
+        if(!stops.length){toast(`No hay recorrido disponible para la línea ${number}`);return;}
+        const lineName=match?.nombre||`Línea ${number}`;
+        state.route={number,name:lineName,stops};
+        $('#directory-results').innerHTML=`<button class="back-link" id="line-back"><span class="material">arrow_back</span> Volver a líneas y paradas</button><div class="page-title"><p class="eyebrow">LÍNEA ${safe(number)}</p><h2 style="margin:0;font-size:20px">${safe(lineName)}</h2><p class="muted">${stops.length} paradas del recorrido</p></div><button class="primary-btn line-map-action" id="show-line-map"><span class="material">map</span> Ver paradas y autobuses en el mapa</button>${stops.map(s=>renderStop(s,NaN)).join('')}`;
+        $('#results-count').textContent=`Recorrido ${number}`;
+        $('#directory-results #line-back').addEventListener('click',()=>{state.route=null;renderDirectory();});
+        state.stops=mergeByCode(state.stops,stops);
+      }catch(error){toast(`No se pudo cargar el recorrido: ${error.message}`);}
+    }
+  });
+  function mergeByCode(existing, incoming){const map=new Map(existing.map(s=>[String(s.codigo),s]));incoming.forEach(s=>map.set(String(s.codigo),{...map.get(String(s.codigo)),...s}));return [...map.values()];}
+  $('#detail-back').addEventListener('click',()=>view('buscar'));
+  $('#detail-favorite').addEventListener('click',toggleFavorite);
+  $('#refresh-arrivals').addEventListener('click',()=>loadArrivals());
+  $('#theme-toggle').addEventListener('click',()=>{state.theme=state.theme==='dark'?'light':'dark';store.set('theme',state.theme);applyTheme();});
+  $('#map-line-search').addEventListener('input',renderMapLineOptions);
+  $('#map-line-options').addEventListener('change',e=>{const input=e.target.closest('[data-map-line]');if(!input)return;if(input.checked)enableMapLine(input.dataset.mapLine);else disableMapLine(input.dataset.mapLine);});
+  $('#map-clear-lines').addEventListener('click',()=>{for(const number of [...state.mapLineIntent])disableMapLine(number);});
+  $('#locate-btn').addEventListener('click',locate);$('#map-locate').addEventListener('click',locate);
+  document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();view('buscar');$('#directory-search').focus();}});
+  applyTheme();renderClock();renderHomeStops();renderDirectory();renderMapLineOptions();setInterval(renderClock,30000);loadCatalog();
+})();

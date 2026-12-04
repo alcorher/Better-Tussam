@@ -1,0 +1,93 @@
+# Contexto del proyecto TUSSAM Sevilla
+
+## Idea
+
+App web personal para consultar el transporte urbano de Sevilla desde el móvil. El diseño toma como referencia las pantallas HTML de Stitch y el sistema visual `tussam_seville_design_system.md`: tema oscuro, acento rojo TUSSAM, tipografía legible y tiempos de llegada destacados.
+
+La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript nativo. No usa un framework ni necesita un paso de compilación. El repositorio no incluye los HTML de referencia ni el sistema visual porque no se ha verificado su licencia de redistribución.
+
+## Qué hay implementado
+
+- **Inicio:** paradas cercanas al centro de Sevilla, ubicación del usuario, accesos a favoritos y botones destacados para abrir el mapa o buscar líneas. La navegación vuelve a activar la pantalla de inicio y mantiene contenido útil aunque la API no conecte.
+- **Buscar:** búsqueda y filtro de líneas y paradas; permite abrir el recorrido de una línea.
+- **Detalle de parada:** dirección, estimaciones de llegada, estado de disponibilidad y opción de marcar como favorita.
+- **Mapa:** selector filtrable con líneas seleccionadas arriba, contador y botón para limpiar. Cada línea consulta su geometría oficial en `TUSSAM_Lineas` de ArcGIS; los dos sentidos se dibujan con trazo continuo y colores distintos. Se muestran las paradas de API-TUSSAM y sus marcadores abren las llegadas. Si GIS no devuelve geometría, no se inventan conexiones entre paradas. Al quitar una línea también se eliminan sus buses, incluso si la petición estaba en curso.
+- **Posiciones de buses:** el mapa consulta por una pasarela local el feed interno de TUSSAM para cada línea seleccionada. Lee `result[]`, convierte `latitudE6`/`longitudE6` a grados decimales y actualiza los vehículos cada 25 segundos. El icono usa el color del trazado que corresponde al sentido; si el feed no informa un sentido reconocible, usa el color principal de la línea. La ficha de línea incluye un acceso directo a sus paradas y autobuses en el mapa.
+- **Avisos:** informa que la API enlazada no publica un endpoint de incidencias y enlaza con la web oficial de TUSSAM.
+- **Preferencias locales:** URL de la API, favoritos e identificador de dispositivo se guardan en `localStorage`.
+- **Estados de error:** la app señala si no conecta con la API o si TUSSAM no proporciona llegadas; no inventa tiempos.
+- **Tema:** modo oscuro y claro con preferencia guardada en `localStorage`.
+
+## Archivos
+
+- `index.html`: estructura de pantallas, navegación y diálogos de configuración/paradas.
+- `styles.css`: estilos adaptables para escritorio y móvil.
+- `app.js`: estado, navegación, persistencia local, llamadas HTTP, búsqueda, mapa y ubicación.
+- `server.py`: servidor estático de desarrollo y proxy local acotado para posiciones de autobuses.
+- `server.js`: alternativa Node.js para servir la app y el proxy cuando Python no está instalado.
+- `start-project.ps1`: arranca la API con Docker Compose, espera su health check e inicia la app.
+- `README.md`: guía breve para iniciar y conectar el servicio.
+- `creditos.md`: fuentes, atribuciones y límites de las licencias externas.
+- `LICENSE`: licencia MIT del código original de la aplicación.
+- Los HTML de referencia y `tussam_seville_design_system.md` se excluyen de la distribución porque no se ha verificado su licencia de redistribución.
+
+## API utilizada
+
+La app sigue el contrato de [API-TUSSAM](https://github.com/686f6c61/API-TUSSAM), una API REST comunitaria que actúa como proxy de datos TUSSAM. La interfaz usa estos endpoints públicos:
+
+| Endpoint | Uso en la app |
+| --- | --- |
+| `GET /lineas` | Catálogo de líneas |
+| `GET /paradas` | Catálogo de paradas y coordenadas |
+| `GET /lineas/{numero}/paradas` | Recorrido de una línea |
+| `GET /cercanas` | Paradas y tiempos alrededor de la ubicación |
+| `GET /paradas/{codigo}/tiempos` | Llegadas de una parada seleccionada |
+
+La web oficial [Red de Líneas TUSSAM](https://reddelineas.tussam.es/) es una aplicación dinámica con mapa Esri. Su capa pública [TUSSAM_Lineas](https://services7.arcgis.com/jj1NqXxfLjbkZQH0/ArcGIS/rest/services/transporte_WFL1/FeatureServer/0) publica geometrías y atributos como `LabelLinea`, `Color`, `NombreLine`, `DestinoRut` y `Ruta`. La app usa la capa para completar nombres/colores y dibujar los trazados por sentido. El catálogo de líneas activas, paradas ordenadas y tiempos siguen usando API-TUSSAM, y el endpoint de vehículos sigue siendo el feed de TUSSAM ya documentado abajo. La capa geográfica no publica los horarios activos que el buscador oficial muestra al lado de cada línea.
+
+El mapa consulta las geometrías completas de línea y sentido en la capa pública [TUSSAM_Lineas](https://services7.arcgis.com/jj1NqXxfLjbkZQH0/ArcGIS/rest/services/transporte_WFL1/FeatureServer/0). Agrupa los trazados por destino, usa el color oficial para un sentido y un color contrastante para el otro, con líneas continuas en ambos. Las paradas vienen de `GET /lineas/{numero}/paradas`. El color de los buses se asigna a partir del sentido informado en el feed y la correspondencia del identificador `Ruta` en GIS; si falta un sentido reconocible, se usa el color principal de la línea. Si GIS no responde o no publica geometría para una línea, el mapa conserva las paradas y explica que no puede mostrar el trazado; no usa OSRM ni une las paradas con segmentos aproximados.
+
+Para vehículos, `server.py` consulta `https://reddelineas.tussam.es/api/infotus-ui/buses/{linea}` y entrega el JSON al navegador desde el mismo origen. La respuesta contiene los buses en `result`, con `latitudE6` y `longitudE6` en grados multiplicados por un millón. Es un endpoint interno de TUSSAM, no una API oficial documentada para terceros; el feed puede cambiar, fallar o estar vacío. Los marcadores solo aparecen con posiciones recibidas, nunca se calculan a partir de los tiempos de llegada.
+
+La URL inicial es `http://localhost:8081`. Se puede cambiar en los ajustes de la app. Las llamadas llevan una cabecera `X-Device-ID` para que la API aplique su límite por dispositivo. Solo se hacen peticiones de lectura; no se guarda una clave de sincronización.
+
+La documentación enlazada no indica una instancia pública de producción. Para datos reales hace falta arrancar la API por separado. Su licencia es PolyForm Noncommercial 1.0.0; revisar las condiciones del repositorio antes de distribuir o usar comercialmente ese servicio.
+
+## Cómo ejecutar la app
+
+Desde PowerShell, abre la carpeta que contiene `index.html` y ejecuta este script para levantar la API y la app. Añade `-RebuildApi` si cambió el código del backend:
+
+```powershell
+.\start-project.ps1
+.\start-project.ps1 -RebuildApi
+```
+
+Abre `http://localhost:5173`. El script requiere Docker Desktop, Node.js y el repositorio API-TUSSAM en `..\..\API-TUSSAM`; también genera una clave local si el backend no tiene `.env`. Si Python está instalado, `python server.py` inicia únicamente el servidor web y su pasarela de buses. `python -m http.server 5173` sirve solo archivos estáticos y no habilita posiciones de vehículos. Abrir el HTML directamente puede impedir las peticiones del navegador a las API.
+
+## Cómo ejecutar la API local
+
+Sigue primero las instrucciones actualizadas del repositorio API-TUSSAM. El flujo previsto por ese proyecto es clonar su repositorio, definir `SYNC_API_KEY` y levantar Docker Compose. En PowerShell, desde la carpeta del backend:
+
+```powershell
+$env:SYNC_API_KEY = [guid]::NewGuid().ToString('N')
+docker compose up -d
+```
+
+Comprueba `http://localhost:8081/health`. Después abre la app en `http://localhost:5173`; si hace falta, introduce `http://localhost:8081` en sus ajustes. Si usas otro host/origen, configura `CORS_ORIGINS` en el backend para permitir el origen de la app. La clave de sincronización solo pertenece al backend: no la pegues en el navegador.
+
+## Qué falta o conviene abordar después
+
+1. **Verificación integral:** comprobar en la app con servicios disponibles que las capas múltiples, los colores por sentido y los marcadores GPS se corresponden visualmente. El formato de posición del feed se ha identificado, pero el feed es interno y puede variar.
+2. **Instancia y despliegue:** decidir dónde alojar la API y la app, configurar HTTPS, CORS y URL de producción. No hay endpoint público preconfigurado.
+3. **Datos de servicio:** integrar incidencias solo si TUSSAM o una fuente fiable ofrece un endpoint utilizable. Hasta entonces, mantener explícito que los avisos no están disponibles en esta API.
+4. **PWA y accesibilidad:** valorar instalación, funcionamiento offline, revisión con lector de pantalla y pruebas en dispositivos móviles.
+5. **Mapa y privacidad:** valorar agrupación de marcadores y explicar/confirmar el uso de ubicación al usuario antes de publicarla. Supervisar los cambios de la capa GIS y del endpoint privado de vehículos.
+6. **Mantenimiento del catálogo:** comprobar cómo refrescar datos de líneas y paradas y mostrar su fecha de actualización.
+
+## Dependencias externas
+
+- Leaflet 1.9.4 y teselas de OpenStreetMap para el mapa.
+- Google Fonts para Plus Jakarta Sans, JetBrains Mono y Material Symbols.
+- API-TUSSAM para catálogo, recorridos y tiempos.
+
+Si una dependencia externa no carga, las funciones que dependen de ella pueden quedar limitadas. La interfaz no incorpora todavía los recursos del mapa ni las fuentes de forma local.
