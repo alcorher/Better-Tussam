@@ -9,7 +9,8 @@
   const state = {
     api: store.get('api', 'http://localhost:8081'), stops: [], lines: [], nearby: [], favorites: store.get('favorites', []),
     selected: null, filter: 'all', query: '', location: null, map: null, markers: [], mapReady: false, toastTimer: null,
-    route: null, mapRoutes: new Map(), mapLineIntent: new Set(), lineMetadata: new Map(), theme: store.get('theme','dark'), busMarkers: new Map(), busTimer: null
+    route: null, mapRoutes: new Map(), mapLineIntent: new Set(), lineMetadata: new Map(), theme: store.get('theme','dark'), busMarkers: new Map(), busTimer: null,
+    currentView:'inicio',detailReturnView:'buscar',stopLimit:120,busRefreshing:false,installPrompt:null
   };
   const sevilla = { lat: 37.3891, lon: -5.9845 };
   const officialLineLayer = 'https://services7.arcgis.com/jj1NqXxfLjbkZQH0/ArcGIS/rest/services/transporte_WFL1/FeatureServer/0/query';
@@ -67,10 +68,16 @@
     const list = state.nearby.length ? state.nearby : state.stops.map(stop => ({ ...stop, distancia: stopDistance(stop, origin) })).sort((a,b) => a.distancia-b.distancia).slice(0,4);
     $('#nearby-list').innerHTML = list.length ? list.slice(0,4).map(s => renderStop(s, +s.distancia)).join('') : `<div class="empty-state"><span class="material">wifi_off</span>No se han podido cargar las paradas.<br>Revisa la conexión con la API.</div>`;
     const favorites = state.favorites.map(code => state.stops.find(s => String(s.codigo) === String(code))).filter(Boolean);
-    $('#favorites-list').innerHTML = favorites.length ? favorites.slice(0,3).map(s => renderStop(s, NaN, 'favorite-card')).join('') : `<div class="home-empty"><span class="material">star</span><span>${state.stops.length?'Aún no tienes paradas favoritas.':'Conecta con la API para consultar tus paradas favoritas.'}</span><button class="text-action" data-go="buscar">Buscar paradas <span class="material">arrow_forward</span></button></div>`;
+    $('#favorites-list').innerHTML = favorites.length ? `${favorites.slice(0,3).map(s => renderStop(s, NaN, 'favorite-card')).join('')}<button class="text-action all-favorites-action" data-go="favoritas">Ver todas (${favorites.length}) <span class="material">arrow_forward</span></button>` : `<div class="home-empty"><span class="material">star</span><span>${state.stops.length?'Aún no tienes paradas favoritas.':'Conecta con la API para consultar tus paradas favoritas.'}</span><button class="text-action" data-go="buscar">Buscar paradas <span class="material">arrow_forward</span></button></div>`;
+    renderAllFavorites();
     if (state.location) $('#locate-btn').innerHTML = '<span class="material">my_location</span> Cerca de mí';
   }
-  function lineMatches(line) { const n = String(line.numero || line.linea || ''); const name = line.nombre || ''; const kind = lineKind(n); const query = state.query.toLocaleLowerCase('es').replace(/^#/, ''); return (!query || `${n} ${name}`.toLocaleLowerCase('es').includes(query)) && (state.filter !== 'lineas' || true) && (!state.filter || state.filter === 'all' || state.filter === 'lineas'); }
+  function renderAllFavorites(){
+    const root=$('#all-favorites-list');if(!root)return;
+    const favorites=state.favorites.map(code=>state.stops.find(s=>String(s.codigo)===String(code))).filter(Boolean);
+    root.innerHTML=favorites.length?favorites.map(stop=>`<div class="favorite-entry">${renderStop(stop,NaN,'favorite-card')}<button class="remove-favorite" type="button" data-remove-favorite="${safe(stop.codigo)}" aria-label="Quitar ${safe(stop.nombre||`parada ${stop.codigo}`)} de favoritas"><span class="material">star</span></button></div>`).join(''):`<div class="empty-state"><span class="material">star</span>No tienes paradas favoritas todavía.<br>Busca una parada y pulsa la estrella para guardarla.</div>`;
+  }
+  function lineMatches(line) { const n = String(line.numero || line.linea || ''); const name = line.nombre || ''; const query = state.query.toLocaleLowerCase('es').replace(/^#/, ''); return (!query || `${n} ${name}`.toLocaleLowerCase('es').includes(query)) && (state.filter === 'all' || state.filter === 'lineas'); }
   function stopMatches(stop) { const query = state.query.toLocaleLowerCase('es').replace(/^#/, ''); const combined = `${stop.codigo} ${stop.nombre} ${stop.direccion_completa || ''} ${stop.calle || ''}`.toLocaleLowerCase('es'); return (!query || combined.includes(query)) && (state.filter === 'all' || state.filter === 'paradas'); }
   function renderDirectory() {
     const results = [];
@@ -78,9 +85,10 @@
       const num = String(line.numero || line.linea || '');
       results.push({ type:'line', html:`<button class="line-card" data-line="${safe(num)}"><span class="line-badge ${lineKind(num)}" style="background:${safe(lineColor(line))};color:${lineTextColor(lineColor(line))}">${safe(num)}</span><span class="stop-copy"><span class="stop-name">${safe(line.nombre || `Línea ${num}`)}</span><span class="stop-meta">Línea TUSSAM · ver recorrido y paradas</span></span><span class="material chevron">chevron_right</span></button>` });
     });
-    if (state.filter !== 'lineas') state.stops.filter(stopMatches).slice(0,120).forEach(stop => results.push({ type:'stop', html:renderStop(stop, NaN) }));
-    $('#results-count').textContent = `${results.length}${state.filter === 'paradas' && results.length === 120 ? '+' : ''} ${state.filter === 'lineas' ? 'líneas' : state.filter === 'paradas' ? 'paradas' : 'resultados'}`;
-    $('#directory-results').innerHTML = results.length ? results.map(x=>x.html).join('') : `<div class="empty-state"><span class="material">search_off</span>No hay resultados para esta búsqueda.</div>`;
+    const matchingStops=state.filter==='lineas'?[]:state.stops.filter(stopMatches);
+    matchingStops.slice(0,state.stopLimit).forEach(stop => results.push({ type:'stop', html:renderStop(stop, NaN) }));
+    $('#results-count').textContent = `${results.length} ${state.filter === 'lineas' ? 'líneas' : state.filter === 'paradas' ? 'paradas' : 'resultados'}${matchingStops.length>state.stopLimit?` · ${matchingStops.length-state.stopLimit} paradas más`:''}`;
+    $('#directory-results').innerHTML = `${results.length ? results.map(x=>x.html).join('') : `<div class="empty-state"><span class="material">search_off</span>No hay resultados para esta búsqueda.</div>`}${matchingStops.length>state.stopLimit?'<button class="secondary-btn load-more-stops" data-more-stops>Mostrar más paradas</button>':''}`;
   }
   async function loadCatalog() {
     try {
@@ -104,19 +112,22 @@
     const section = name === 'inicio' ? 'home' : name;
     $$('.view').forEach(el => el.classList.toggle('active', el.id === `view-${section}`));
     $$('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.view === name));
+    $$('.nav-item').forEach(el=>{if(el.dataset.view===name)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});
+    state.currentView=name;
     if(name!=='mapa'&&state.busTimer){clearInterval(state.busTimer);state.busTimer=null;}
     if (name === 'mapa') { renderMapLineOptions(); initMap(); if(state.mapRoutes.size){if(!state.busTimer)state.busTimer=setInterval(refreshBusPositions,25000);refreshBusPositions();} }
     window.scrollTo({ top:0, behavior:'smooth' });
   }
   function openStop(stop) {
     if (!stop) return;
+    state.detailReturnView=state.currentView==='detalle'?state.detailReturnView:state.currentView;
     state.selected = stop;
     $('#detail-name').textContent = stop.nombre || `Parada ${stop.codigo}`;
     $('#detail-code').textContent = `#${stop.codigo}`;
     $('#detail-address').textContent = stop.direccion_completa || [stop.calle, stop.numero].filter(Boolean).join(' ') || 'Sevilla';
     const isFav = state.favorites.includes(String(stop.codigo));
     $('#detail-favorite').classList.toggle('is-fav', isFav); $('#detail-favorite').setAttribute('aria-label', isFav ? 'Quitar de favoritas' : 'Añadir a favoritas');
-    $('#detail-favorite .material').textContent = isFav ? 'star' : 'star';
+    $('#detail-favorite .material').textContent = isFav ? 'star' : 'star';$('#detail-favorite').setAttribute('aria-pressed',String(isFav));
     $('#arrival-list').innerHTML = `<div class="skeleton"></div><div class="skeleton"></div>`;
     $('#arrival-timestamp').textContent = 'Consultando el servicio…'; $('#arrival-timestamp').className = 'timestamp';
     const lat = +stop.latitud, lon = +stop.longitud;
@@ -128,6 +139,7 @@
     const stamp = new Date();
     try {
       const data = await api(`/paradas/${encodeURIComponent(stop.codigo)}/tiempos`);
+      if(String(state.selected?.codigo)!==String(stop.codigo))return;
       const times = Array.isArray(data) ? data : (data.tiempos || data.items || []);
       if (data.upstream_status === 'unavailable') {
         $('#arrival-list').innerHTML = `<div class="arrival-empty"><span class="material">cloud_off</span>El servicio de TUSSAM no está disponible ahora.<br>Inténtalo de nuevo en unos segundos.</div>`;
@@ -143,6 +155,7 @@
       $('#arrival-timestamp').textContent = `${data.stale ? 'Dato en caché · ' : ''}Consulta ${stamp.toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'})}`;
       $('#arrival-timestamp').className = 'timestamp';
     } catch (error) {
+      if(String(state.selected?.codigo)!==String(stop.codigo))return;
       $('#arrival-list').innerHTML = `<div class="arrival-empty"><span class="material">wifi_off</span>No se han podido consultar las llegadas.<br>Comprueba la conexión o vuelve a intentarlo.</div>`;
       $('#arrival-timestamp').textContent = error.message || 'Error de conexión'; $('#arrival-timestamp').className = 'timestamp error';
     }
@@ -151,7 +164,7 @@
     if (!state.selected) return;
     const code = String(state.selected.codigo);
     state.favorites = state.favorites.includes(code) ? state.favorites.filter(x => x !== code) : [code, ...state.favorites];
-    store.set('favorites', state.favorites); renderHomeStops();
+    store.set('favorites', state.favorites); renderHomeStops();renderAllFavorites();
     const active = state.favorites.includes(code); $('#detail-favorite').classList.toggle('is-fav', active); $('#detail-favorite').setAttribute('aria-label', active ? 'Quitar de favoritas' : 'Añadir a favoritas'); toast(active ? 'Parada guardada en favoritos' : 'Parada eliminada de favoritos');
   }
   function initMap() {
@@ -211,30 +224,33 @@
     if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180) return null;
     return [lat,lon];
   }
-  function busDirection(bus) {
-    const raw=bus.sentido??bus.direction??bus.direccion??bus.sentidoNombre??bus.directionName??bus.destino??bus.DestinoRut;
-    if(raw==null)return '';
-    const value=String(raw).trim().toLocaleLowerCase('es');
-    if(value==='1'||/\b(ida|salida|outbound)\b/.test(value))return '1';
-    if(value==='2'||/\b(vuelta|regreso|inbound)\b/.test(value))return '2';
-    return '';
+  function busDirection(bus,route) {
+    const raw=bus.sentido??bus.direction??bus.direccion??bus.sentidoNombre??bus.directionName;
+    const value=String(raw??'').trim().toLocaleLowerCase('es');
+    if(/^(?:sentido\s*)?1\b/.test(value)||/\b(ida|salida|outbound)\b/.test(value))return '1';
+    if(/^(?:sentido\s*)?2\b/.test(value)||/\b(vuelta|regreso|inbound)\b/.test(value))return '2';
+    const destination=String(bus.destino??bus.DestinoRut??bus.destination??'').trim().toLocaleUpperCase('es');
+    return route.destinationDirections?.[destination]||'';
   }
   async function refreshBusPositions() {
-    if(!state.mapRoutes.size||!state.map) return;
+    if(!state.mapRoutes.size||!state.map||state.busRefreshing) return;
+    state.busRefreshing=true;
     let total=0,errors=0;
-    for(const route of state.mapRoutes.values()){
+    try { for(const route of [...state.mapRoutes.values()]){
       try {
       const response=await fetch(`/proxy/buses/${encodeURIComponent(route.number)}`,{headers:{Accept:'application/json'},cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.detail||`HTTP ${response.status}`);
         if(!state.mapRoutes.has(route.number))continue;
+        route.lastBusSuccess=Date.now();
         const current=new Set(),records=busRecords(data);
         records.forEach((bus,index)=>{if(!state.mapRoutes.has(route.number))return;const pos=busPosition(bus);if(!pos)return;const id=`${route.number}:${bus.vehiculo??bus.vehicle??bus.idVehiculo??bus.coche??bus.id??index}`;current.add(id);total++;
-          const sense=busDirection(bus);const busColor=route.directionColors?.[sense]||route.color;const icon=L.divIcon({className:'',html:`<span class="bus-marker" style="--line-color:${busColor}">directions_bus</span>`,iconSize:[34,34],iconAnchor:[17,17]});const label=bus.vehiculo??bus.vehicle??bus.coche??bus.id??`Bus ${index+1}`;const detail=[sense?`Sentido ${sense}`:'',bus.hora??bus.timestamp??bus.actualizado?`Actualizado ${bus.hora??bus.timestamp??bus.actualizado}`:'Posición comunicada por TUSSAM'].filter(Boolean).join(' · ');let marker=state.busMarkers.get(id);
+          const sense=busDirection(bus,route);const busColor=route.directionColors?.[sense]||route.color;const icon=L.divIcon({className:'',html:`<span class="bus-marker" style="--line-color:${busColor}">directions_bus</span>`,iconSize:[34,34],iconAnchor:[17,17]});const label=bus.vehiculo??bus.vehicle??bus.coche??bus.id??`Bus ${index+1}`;const detail=[sense?`Sentido ${sense}`:'',bus.hora??bus.timestamp??bus.actualizado?`Actualizado ${bus.hora??bus.timestamp??bus.actualizado}`:'Posición comunicada por TUSSAM'].filter(Boolean).join(' · ');let marker=state.busMarkers.get(id);
           if(marker){marker.setLatLng(pos);marker.setIcon(icon);marker.setPopupContent(`<div class="bus-popup"><strong>Línea ${safe(route.number)} · Bus ${safe(label)}</strong><span>${safe(detail)}</span></div>`);}else{marker=L.marker(pos,{icon,zIndexOffset:1000}).bindPopup(`<div class="bus-popup"><strong>Línea ${safe(route.number)} · Bus ${safe(label)}</strong><span>${safe(detail)}</span></div>`).addTo(state.map);state.busMarkers.set(id,marker);}
         });
         for(const [id,marker] of state.busMarkers)if(id.startsWith(`${route.number}:`)&&!current.has(id)){state.map.removeLayer(marker);state.busMarkers.delete(id);}
-      }catch{errors++;clearBusMarkers(route.number);}
-    }
-    setBusFeed(total?'live':errors?'warn':'warn',total?`${total} bus${total===1?'':'es'} en mapa`:errors?'Posiciones no disponibles':'Sin buses activos ahora');
+      }catch{errors++;if(route.lastBusSuccess&&Date.now()-route.lastBusSuccess>120000)clearBusMarkers(route.number);}
+    }} finally {state.busRefreshing=false;}
+    const retained=state.busMarkers.size>0;
+    setBusFeed(total?'live':errors?'warn':'warn',total?`${total} bus${total===1?'':'es'} en mapa`:errors?(retained?'Feed inestable · última posición conservada':'Posiciones no disponibles'):'Sin buses activos ahora');
   }
   async function enableMapLine(number,name,stops) {
     number=String(number);state.mapLineIntent.add(number);if(state.mapRoutes.has(number))return;
@@ -255,8 +271,9 @@
     const directions=new Map();
     for(const feature of geometry?.features||[]){const properties=feature.properties||{},key=String(properties.DestinoRut||properties.NombreRuta||properties.Ruta||'Recorrido');if(!directions.has(key))directions.set(key,[]);directions.get(key).push(feature);}
     const orderedDirections=[...directions.entries()].sort(([a],[b])=>a.localeCompare(b,'es'));const bounds=L.latLngBounds();
-    route.directionColors={};
-    orderedDirections.forEach(([destination,features],index)=>{const officialColor=features.find(f=>/^#[\da-f]{6}$/i.test(f.properties?.Color||''))?.properties?.Color||route.color;const color=index===0?officialColor:alternateDirectionColor(officialColor);const routeId=String(features[0]?.properties?.Ruta||'');const routeSense=/[12]$/.test(routeId)?routeId.slice(-1):String(index+1);route.directionColors[routeSense]=color;const layer=L.geoJSON({type:'FeatureCollection',features},{style:()=>({color,weight:6,opacity:.95,lineCap:'round',lineJoin:'round'})}).addTo(mapLayer);if(layer.getBounds().isValid())bounds.extend(layer.getBounds());});
+    const officialColor=orderedDirections.flatMap(([,features])=>features).map(f=>f.properties?.Color).find(color=>/^#[\da-f]{6}$/i.test(color||''))||route.color;
+    route.directionColors={'1':officialColor,'2':alternateDirectionColor(officialColor)};route.destinationDirections={};
+    orderedDirections.forEach(([destination,features],index)=>{const properties=features[0]?.properties||{},routeId=String(properties.Ruta||''),rawSense=String(properties.Sentido??properties.SentidoRut??properties.Direction??'');const routeSense=/^[12]$/.test(rawSense)?rawSense:/[12]$/.test(routeId)?routeId.slice(-1):String(index+1);const color=route.directionColors[routeSense]||route.directionColors['1'];for(const feature of features){const name=String(feature.properties?.DestinoRut||feature.properties?.NombreRuta||'').trim().toLocaleUpperCase('es');if(name)route.destinationDirections[name]=routeSense;}const layer=L.geoJSON({type:'FeatureCollection',features},{style:()=>({color,weight:6,opacity:.95,lineCap:'round',lineJoin:'round'})}).addTo(mapLayer);if(layer.getBounds().isValid())bounds.extend(layer.getBounds());});
     if(bounds.isValid()&&state.mapRoutes.size===1)state.map.fitBounds(bounds.pad(.1));
     route.stops.filter(s=>Number.isFinite(+s.latitud)&&Number.isFinite(+s.longitud)).forEach(stop=>{const marker=L.circleMarker([+stop.latitud,+stop.longitud],{radius:5,weight:2,color:'#fff',fillColor:route.color,fillOpacity:.98}).bindPopup(`<div class="route-stop-popup"><strong>${safe(stop.nombre||`Parada ${stop.codigo}`)}</strong><span>#${safe(stop.codigo)} · Línea ${safe(route.number)}</span><br><button data-map-route-stop="${safe(stop.codigo)}">Ver llegadas</button></div>`).addTo(mapLayer);marker.on('popupopen',ev=>{ev.popup.getElement().querySelector('[data-map-route-stop]')?.addEventListener('click',()=>openStop(state.stops.find(s=>String(s.codigo)===String(stop.codigo))||stop));});});
     $('#route-source-note').textContent=orderedDirections.length?`Línea ${route.number}: recorrido oficial por sentido; ida y vuelta aparecen con trazo continuo y colores distintos. Las paradas proceden de API-TUSSAM.`:error?`Línea ${route.number}: el recorrido oficial no está disponible ahora; mostramos solo sus paradas para evitar inventar conexiones. No se pudo consultar la geometría GIS.`:`Línea ${route.number}: la capa oficial no publica geometría. Mostramos solo las paradas para evitar inventar el trazado.`;
@@ -270,14 +287,14 @@
     if (!navigator.geolocation) { toast('Este navegador no permite usar la ubicación'); return; }
     toast('Solicitando tu ubicación…');
     navigator.geolocation.getCurrentPosition(async pos => {
-      state.location={lat:pos.coords.latitude,lon:pos.coords.longitude};
+      state.location={lat:pos.coords.latitude,lon:pos.coords.longitude};$('#location-note').hidden=true;
       try {
         const data=await api(`/cercanas?lat=${state.location.lat}&lon=${state.location.lon}&radio=1200&max_paradas=5`);
         state.nearby=Array.isArray(data.paradas)?data.paradas:[];
         for(const s of state.nearby) if(!state.stops.some(x=>String(x.codigo)===String(s.codigo))) state.stops.push(s);
         renderHomeStops();if(state.mapReady)renderMapMarkers();toast('Paradas cercanas actualizadas');
       } catch(error) { renderHomeStops();toast(`Ubicación obtenida, pero no se pudo consultar la API: ${error.message}`); }
-    },error=>toast(error.code===1?'Permite el acceso a la ubicación para buscar paradas cercanas.':'No se pudo obtener tu ubicación.'),{enableHighAccuracy:true,timeout:12000,maximumAge:60000});
+    },error=>{const denied=error.code===1;$('#location-note').hidden=false;$('#location-note').textContent=denied?'Se muestran las paradas del centro. Para ver las más cercanas, permite la ubicación en los ajustes de permisos del navegador y vuelve a intentarlo.':'No se pudo obtener la ubicación; seguimos mostrando las paradas del centro.';toast(denied?'Ubicación bloqueada: revisa los permisos del navegador.':'No se pudo obtener tu ubicación.');},{enableHighAccuracy:true,timeout:12000,maximumAge:60000});
   }
   function renderClock(){ $('#clock').textContent=new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}); }
 
@@ -285,13 +302,15 @@
   document.addEventListener('click',e=>{const btn=e.target.closest('[data-go]');if(!btn)return;view(btn.dataset.go);if(btn.dataset.go==='buscar')$('#directory-search').focus();});
   $('#settings-open').addEventListener('click',()=>{$('#api-url').value=state.api;$('#settings-dialog').showModal();});
   $('#save-api').addEventListener('click',async e=>{e.preventDefault();const url=normalizeBase($('#api-url').value);if(!/^https?:\/\//i.test(url)){toast('Escribe una URL http o https válida');return;}state.api=url;store.set('api',url);$('#settings-dialog').close();state.stops=[];state.lines=[];state.nearby=[];await loadCatalog();toast(state.lines.length?'Conexión actualizada':'No se pudo conectar con esa API');});
-  $('#directory-search').addEventListener('input',e=>{state.query=e.target.value;$('#clear-search').classList.toggle('hidden',!state.query);renderDirectory();});
-  $('#clear-search').addEventListener('click',()=>{$('#directory-search').value='';state.query='';$('#clear-search').classList.add('hidden');renderDirectory();$('#directory-search').focus();});
-  $$('#line-filters .filter').forEach(btn=>btn.addEventListener('click',()=>{$$('#line-filters .filter').forEach(x=>x.classList.toggle('active',x===btn));state.filter=btn.dataset.filter;renderDirectory();}));
+  $('#directory-search').addEventListener('input',e=>{state.query=e.target.value;state.stopLimit=120;$('#clear-search').classList.toggle('hidden',!state.query);renderDirectory();});
+  $('#clear-search').addEventListener('click',()=>{$('#directory-search').value='';state.query='';state.stopLimit=120;$('#clear-search').classList.add('hidden');renderDirectory();$('#directory-search').focus();});
+  $$('#line-filters .filter').forEach(btn=>btn.addEventListener('click',()=>{$$('#line-filters .filter').forEach(x=>{x.classList.toggle('active',x===btn);x.setAttribute('aria-pressed',String(x===btn));});state.filter=btn.dataset.filter;state.stopLimit=120;renderDirectory();}));
   $('#refresh-directory').addEventListener('click',async()=>{await loadCatalog();toast('Catálogo actualizado');});
   $('#nearby-list').addEventListener('click',e=>{const btn=e.target.closest('[data-stop]');if(btn)openStop(state.stops.find(s=>String(s.codigo)===String(btn.dataset.stop))||state.nearby.find(s=>String(s.codigo)===String(btn.dataset.stop)));});
   $('#favorites-list').addEventListener('click',e=>{const btn=e.target.closest('[data-stop]');if(btn)openStop(state.stops.find(s=>String(s.codigo)===String(btn.dataset.stop)));});
+  $('#all-favorites-list').addEventListener('click',e=>{const remove=e.target.closest('[data-remove-favorite]');if(remove){const code=String(remove.dataset.removeFavorite);state.favorites=state.favorites.filter(item=>String(item)!==code);store.set('favorites',state.favorites);renderHomeStops();renderAllFavorites();toast('Parada eliminada de favoritas');return;}const stopBtn=e.target.closest('[data-stop]');if(stopBtn)openStop(state.stops.find(s=>String(s.codigo)===String(stopBtn.dataset.stop)));});
   $('#directory-results').addEventListener('click',async e=>{
+    if(e.target.closest('[data-more-stops]')){state.stopLimit+=120;renderDirectory();return;}
     const mapRoute=e.target.closest('#show-line-map');
     if(mapRoute){await openRouteOnMap();return;}
     const stopBtn=e.target.closest('[data-stop]');
@@ -312,7 +331,7 @@
     }
   });
   function mergeByCode(existing, incoming){const map=new Map(existing.map(s=>[String(s.codigo),s]));incoming.forEach(s=>map.set(String(s.codigo),{...map.get(String(s.codigo)),...s}));return [...map.values()];}
-  $('#detail-back').addEventListener('click',()=>view('buscar'));
+  $('#detail-back').addEventListener('click',()=>view(state.detailReturnView||'buscar'));
   $('#detail-favorite').addEventListener('click',toggleFavorite);
   $('#refresh-arrivals').addEventListener('click',()=>loadArrivals());
   $('#theme-toggle').addEventListener('click',()=>{state.theme=state.theme==='dark'?'light':'dark';store.set('theme',state.theme);applyTheme();});
@@ -320,6 +339,11 @@
   $('#map-line-options').addEventListener('change',e=>{const input=e.target.closest('[data-map-line]');if(!input)return;if(input.checked)enableMapLine(input.dataset.mapLine);else disableMapLine(input.dataset.mapLine);});
   $('#map-clear-lines').addEventListener('click',()=>{for(const number of [...state.mapLineIntent])disableMapLine(number);});
   $('#locate-btn').addEventListener('click',locate);$('#map-locate').addEventListener('click',locate);
+  window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();state.installPrompt=event;$('#install-app').hidden=false;});
+  $('#install-app').addEventListener('click',async()=>{if(!state.installPrompt)return;state.installPrompt.prompt();await state.installPrompt.userChoice;state.installPrompt=null;$('#install-app').hidden=true;});
+  window.addEventListener('appinstalled',()=>{$('#install-app').hidden=true;toast('TUSSAM instalada');});
+  const updateOfflineState=()=>{$('#offline-note').hidden=navigator.onLine;};window.addEventListener('online',updateOfflineState);window.addEventListener('offline',updateOfflineState);updateOfflineState();
   document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();view('buscar');$('#directory-search').focus();}});
   applyTheme();renderClock();renderHomeStops();renderDirectory();renderMapLineOptions();setInterval(renderClock,30000);loadCatalog();
+  if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./service-worker.js').catch(()=>{});
 })();
