@@ -22,7 +22,7 @@ La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript na
 - **Avisos y créditos:** enlace directo al listado de avisos de TUSSAM y pantalla de créditos accesible desde la pestaña Avisos.
 - **PWA:** manifiesto, icono, instalación en navegadores compatibles y caché del shell para abrir la interfaz sin conexión. Los datos en vivo, las teselas y los recursos CDN requieren internet.
 - **Accesibilidad:** etiquetas semánticas para mapa y resultados, estado accesible en filtros, foco visible y reducción de animación cuando el sistema lo solicita.
-- **Preparación de Vercel:** el repositorio API-TUSSAM está enlazado como submódulo Git público. `vercel.json` define servicios de web y FastAPI bajo un mismo despliegue y dominio. `vercel_api.py` monta la API bajo `/api`, adapta los proxies de buses/paradas a Vercel y copia la base de datos a `/tmp`; desactiva el scheduler semanal.
+- **Preparación de Vercel:** el repositorio API-TUSSAM está enlazado como submódulo Git público. `vercel.json` define dos servicios FastAPI bajo un mismo despliegue y dominio: `vercel_web.py` sirve el frontend compilado y `vercel_api.py` monta la API bajo `/api`, adapta los proxies de buses/paradas y copia la base de datos a `/tmp`; desactiva el scheduler semanal.
 
 ## Archivos
 
@@ -36,7 +36,7 @@ La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript na
 - `manifest.webmanifest`, `service-worker.js` e `icons/tussam.svg`: configuración de instalación y caché del shell PWA.
 - `start-project.ps1`: arranca la API con Docker Compose, espera su health check e inicia la app.
 - `API-TUSSAM/`: submódulo público del backend FastAPI comunitario; conserva su licencia PolyForm Noncommercial.
-- `vercel.json`, `vercel_api.py`, `scripts/build-vercel-web.mjs`: servicios y adaptación de despliegue para Vercel.
+- `vercel.json`, `vercel_api.py`, `vercel_web.py`, `scripts/build-vercel-web.mjs`: servicios y adaptación de despliegue para Vercel.
 - `README.md`: guía breve para iniciar y conectar el servicio.
 - `creditos.md`: fuentes, atribuciones y límites de las licencias externas.
 - `LICENSE`: licencia MIT del código original de la aplicación.

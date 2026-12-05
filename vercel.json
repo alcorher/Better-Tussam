@@ -2,9 +2,11 @@
   "services": {
     "web": {
       "root": ".",
-      "framework": "other",
+      "framework": "fastapi",
+      "entrypoint": "vercel_web:app",
+      "installCommand": "pip install ./API-TUSSAM",
       "buildCommand": "node scripts/build-vercel-web.mjs",
-      "outputDirectory": "dist"
+      "includeFiles": ["dist/**"]
     },
     "api": {
       "root": ".",

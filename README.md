@@ -39,7 +39,7 @@ Si sirves la app desde otro origen, configura `CORS_ORIGINS` en la API para perm
 
 ## Desplegar app y API juntas en Vercel
 
-El proyecto incluye una configuración de Vercel Services para servir la web en `/`, la API-TUSSAM en `/api` y sus proxies de buses y paradas por sentido bajo el mismo dominio. El código de la API se incorpora como submódulo público; al importar el proyecto en Vercel, activa la descarga de submódulos si la opción aparece. Vercel Services está en beta y debe estar disponible para el equipo/cuenta.
+El proyecto incluye una configuración de Vercel Services para servir la web en `/`, la API-TUSSAM en `/api` y sus proxies de buses y paradas por sentido bajo el mismo dominio. Tanto la web estática como la API están montadas como servicios FastAPI; el primero entrega el frontend compilado y el segundo expone los datos. El código de la API se incorpora como submódulo público; al importar el proyecto en Vercel, activa la descarga de submódulos si la opción aparece. Vercel Services está en beta y debe estar disponible para el equipo/cuenta.
 
 1. Sube a GitHub los cambios de esta app, incluido `.gitmodules` y el enlace al submódulo `API-TUSSAM`.
 2. En Vercel, importa `alcorher/Better-Tussam` como un proyecto y deja la raíz del proyecto en la carpeta que contiene este `README.md` y `vercel.json`.
