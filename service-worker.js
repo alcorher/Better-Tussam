@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tussam-shell-v2';
+const CACHE_NAME = 'tussam-shell-v6';
 const SHELL_FILES = [
   './',
   './index.html',

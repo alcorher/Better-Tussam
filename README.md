@@ -23,7 +23,7 @@ La app usa los endpoints públicos documentados en [API-TUSSAM](https://github.c
 - `GET /cercanas` para paradas y llegadas alrededor de la ubicación.
 - `GET /paradas/{codigo}/tiempos` para las próximas llegadas.
 
-El trazado del mapa y sus sentidos se cargan desde las geometrías de la capa pública [TUSSAM_Lineas](https://services7.arcgis.com/jj1NqXxfLjbkZQH0/ArcGIS/rest/services/transporte_WFL1/FeatureServer/0), que también aporta el color oficial. Ambos sentidos se muestran con trazos continuos y colores diferenciados. Las paradas proceden de `GET /lineas/{numero}/paradas`; si la capa geográfica no responde o no tiene geometría, se muestran las paradas sin dibujar conexiones aproximadas.
+El trazado del mapa y sus sentidos se cargan desde las geometrías de la capa pública [TUSSAM_Lineas](https://services7.arcgis.com/jj1NqXxfLjbkZQH0/ArcGIS/rest/services/transporte_WFL1/FeatureServer/0), que también aporta el color oficial. Al entrar en una línea se puede alternar entre ida y vuelta; las paradas por sentido se consultan en el endpoint interno `nodosLinea` de TUSSAM y el mapa dibuja la geometría correspondiente. Si la capa geográfica no responde o no tiene geometría, la interfaz indica la limitación en vez de unir paradas con conexiones aproximadas.
 
 La web oficial [Red de Líneas TUSSAM](https://reddelineas.tussam.es/) usa la misma capa geográfica. El catálogo activo, las paradas ordenadas y las llegadas siguen viniendo de API-TUSSAM. Los horarios de actividad del buscador oficial no están en esta capa.
 
@@ -42,7 +42,9 @@ Si sirves la app desde otro origen, configura `CORS_ORIGINS` en la API para perm
 - Las paradas favoritas y sus datos básicos se conservan en este dispositivo para seguir mostrándolas aunque la API no esté disponible.
 - La API no documenta un endpoint de avisos; la sección explica este límite y enlaza al sitio oficial de TUSSAM.
 - El feed de posiciones de autobús es interno/no oficial y depende del proxy local incluido en `server.py`.
-- Para que el proxy funcione hay que iniciar `python server.py` o `node server.js`; un servidor estático simple no ofrece `/proxy/buses/{linea}`.
+- La ficha de línea consulta el feed de posiciones de TUSSAM cada 25 segundos y muestra en el mapa los vehículos con ubicación y sentido reconocibles. Si el servicio no devuelve vehículos o no responde, se indica en la ficha.
+- Ida/vuelta y sus paradas usan también el endpoint interno de TUSSAM `nodosLinea`, servido por `/proxy/nodos-linea/{linea}/{1|2}`.
+- Para que los proxies funcionen hay que iniciar `python server.py` o `node server.js`; un servidor estático simple no ofrece `/proxy/buses/{linea}` ni `/proxy/nodos-linea/{linea}/{sentido}`.
 - El mapa usa teselas de OpenStreetMap y Leaflet desde CDN.
 
 La API-TUSSAM declara una licencia PolyForm Noncommercial 1.0.0. Revisa la licencia del repositorio antes de redistribuir o usar comercialmente ese servicio.
