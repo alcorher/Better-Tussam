@@ -12,7 +12,7 @@ Para arrancar la app y la API local juntas, abre PowerShell en esta carpeta y ej
 .\start-project.ps1
 ```
 
-El script comprueba los archivos de la PWA, inicia Docker Desktop si está cerrado, levanta la API-TUSSAM con Docker Compose y sirve la app en `http://localhost:5173`, incluida la pasarela local de posiciones. Requiere Docker Desktop y Node.js, y espera encontrar el repositorio API-TUSSAM en `..\..\API-TUSSAM`. Si Python está instalado, también puedes ejecutar `python server.py` para iniciar solo la app y su pasarela.
+El script comprueba los archivos de la PWA, inicia Docker Desktop si está cerrado, levanta API-TUSSAM con Docker Compose y sirve la app en `http://localhost:5173`, incluida la pasarela local de posiciones. Requiere Docker Desktop y Node.js. El repositorio API-TUSSAM se incluye como submódulo en `API-TUSSAM/`; si Python está instalado, también puedes ejecutar `python server.py` para iniciar solo la app y su pasarela.
 
 Si también cambió el código del backend, ejecuta `.\start-project.ps1 -RebuildApi`. Pulsa `Ctrl+C` para detener el servidor web. La API seguirá ejecutándose; para detenerla, ejecuta `docker compose down` desde la carpeta API-TUSSAM.
 
@@ -37,6 +37,19 @@ La API enlazada es un proyecto independiente y no ofrece una instancia pública 
 
 Si sirves la app desde otro origen, configura `CORS_ORIGINS` en la API para permitirlo. La app solo hace llamadas de lectura y envía un identificador de dispositivo aleatorio para respetar el límite de peticiones. No guarda claves de sincronización.
 
+## Desplegar app y API juntas en Vercel
+
+El proyecto incluye una configuración de Vercel Services para servir la web en `/`, la API-TUSSAM en `/api` y sus proxies de buses y paradas por sentido bajo el mismo dominio. El código de la API se incorpora como submódulo público; al importar el proyecto en Vercel, activa la descarga de submódulos si la opción aparece. Vercel Services está en beta y debe estar disponible para el equipo/cuenta.
+
+1. Sube a GitHub los cambios de esta app, incluido `.gitmodules` y el enlace al submódulo `API-TUSSAM`.
+2. En Vercel, importa `alcorher/Better-Tussam` como un proyecto y deja la raíz del proyecto en la carpeta que contiene este `README.md` y `vercel.json`.
+3. Usa el modo de configuración de Services detectado desde `vercel.json`; no definas un comando de build global que sustituya los comandos de cada servicio.
+4. Despliega. La app selecciona `/api` automáticamente en HTTPS. En local conserva `http://localhost:8081`.
+
+La función FastAPI prepara una copia de la base precargada dentro de `/tmp` porque el filesystem del runtime de Vercel es de solo lectura. La caché SQLite de llegadas es temporal y local a cada instancia; el sincronizador semanal queda desactivado en Vercel. El catálogo publicado es el incluido en el submódulo. Para refrescarlo, actualiza el submódulo y vuelve a desplegar. No configures una clave de sync ni ejecutes endpoints `/sync/*` en este despliegue efímero. Los feeds de vehículos y paradas por sentido siguen dependiendo de endpoints internos no oficiales de TUSSAM.
+
+El alojamiento gratuito de Vercel Hobby es para uso personal/no comercial. La API-TUSSAM también tiene licencia PolyForm Noncommercial 1.0.0, así que este despliegue debe mantenerse dentro de ese uso.
+
 ## Límites de los datos
 
 - Si la API o TUSSAM no responden, la app indica el error y no inventa tiempos de llegada.
@@ -47,6 +60,7 @@ Si sirves la app desde otro origen, configura `CORS_ORIGINS` en la API para perm
 - La ficha de línea consulta el feed de posiciones de TUSSAM cada 25 segundos y muestra en el mapa los vehículos con ubicación y sentido reconocibles. Si el servicio no devuelve vehículos o no responde, se indica en la ficha.
 - Ida/vuelta y sus paradas usan también el endpoint interno de TUSSAM `nodosLinea`, servido por `/proxy/nodos-linea/{linea}/{1|2}`.
 - Para que los proxies funcionen hay que iniciar `python server.py` o `node server.js`; un servidor estático simple no ofrece `/proxy/buses/{linea}` ni `/proxy/nodos-linea/{linea}/{sentido}`.
+- En Vercel, `vercel_api.py` ofrece esos mismos proxies bajo `/api/proxy/...` y monta API-TUSSAM bajo `/api`. El backend desactiva la sincronización programada y copia el SQLite incluido a `/tmp`, que no es persistente entre instancias.
 - El mapa usa teselas de OpenStreetMap y Leaflet desde CDN.
 
 La API-TUSSAM declara una licencia PolyForm Noncommercial 1.0.0. Revisa la licencia del repositorio antes de redistribuir o usar comercialmente ese servicio.

@@ -1,0 +1,3 @@
+[submodule "API-TUSSAM"]
+	path = API-TUSSAM
+	url = https://github.com/686f6c61/API-TUSSAM.git

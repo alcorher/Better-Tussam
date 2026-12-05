@@ -6,8 +6,9 @@
     get(key, fallback) { try { const value = localStorage.getItem(`tussam.${key}`); return value === null ? fallback : JSON.parse(value); } catch { return fallback; } },
     set(key, value) { try { localStorage.setItem(`tussam.${key}`, JSON.stringify(value)); } catch { /* storage may be disabled */ } }
   };
+  const defaultApi = window.location.protocol === 'https:' ? '/api' : 'http://localhost:8081';
   const state = {
-    api: store.get('api', 'http://localhost:8081'), stops: [], lines: [], nearby: [], favorites: store.get('favorites', []), favoriteDetails: store.get('favoriteDetails', {}),
+    api: store.get('api', defaultApi), stops: [], lines: [], nearby: [], favorites: store.get('favorites', []), favoriteDetails: store.get('favoriteDetails', {}),
     selected: null, filter: 'all', query: '', location: null, map: null, markers: [], mapReady: false, toastTimer: null,
     route: null, mapRoutes: new Map(), mapLineIntent: new Set(), lineMetadata: new Map(), theme: store.get('theme','dark'), busMarkers: new Map(), busTimer: null,
     currentView:'inicio',detailReturnView:'buscar',stopLimit:120,busRefreshing:false,installPrompt:null,arrivalTimer:null,arrivalBusy:false,lineDetailTimer:null,lineDetailMap:null,lineDetailMapLayer:null
@@ -35,6 +36,7 @@
     h=(h*360+210)%360;s=Math.max(.68,s);l=Math.min(.52,Math.max(.38,l));const c=(1-Math.abs(2*l-1))*s,x=c*(1-Math.abs((h/60)%2-1)),m=l-c/2;let rgb=h<60?[c,x,0]:h<120?[x,c,0]:h<180?[0,c,x]:h<240?[0,x,c]:h<300?[x,0,c]:[c,0,x];return `#${rgb.map(v=>Math.round((v+m)*255).toString(16).padStart(2,'0')).join('')}`;
   };
   const normalizeBase = (value) => value.trim().replace(/\/+$/, '');
+  const proxyEndpoint = path => `${normalizeBase(state.api)==='/api'?'/api':''}${path}`;
   async function loadOfficialLineColors() {
     const params=new URLSearchParams({where:'1=1',outFields:'LabelLinea,Color,NombreLine',returnGeometry:'false',f:'json'});
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),9000);
@@ -249,10 +251,10 @@
     if(bounds.isValid())state.lineDetailMap.fitBounds(bounds.pad(.12));else state.lineDetailMap.setView([sevilla.lat,sevilla.lon],13);
   }
   async function refreshLineDetailBuses(route=state.route){
-    if(!route||route!==state.route)return;try{const response=await fetch(`/proxy/buses/${encodeURIComponent(route.number)}`,{headers:{Accept:'application/json'},cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.detail||`HTTP ${response.status}`);route.buses=busRecords(data).map((bus,index)=>({raw:bus,position:busPosition(bus),sense:busDirection(bus,route),label:bus.vehiculo??bus.vehicle??bus.coche??bus.id??`Bus ${index+1}`})).filter(bus=>bus.position);route.busError=false;}catch{route.buses=[];route.busError=true;}if(route===state.route)updateLineDetail();
+    if(!route||route!==state.route)return;try{const response=await fetch(proxyEndpoint(`/proxy/buses/${encodeURIComponent(route.number)}`),{headers:{Accept:'application/json'},cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.detail||`HTTP ${response.status}`);route.buses=busRecords(data).map((bus,index)=>({raw:bus,position:busPosition(bus),sense:busDirection(bus,route),label:bus.vehiculo??bus.vehicle??bus.coche??bus.id??`Bus ${index+1}`})).filter(bus=>bus.position);route.busError=false;}catch{route.buses=[];route.busError=true;}if(route===state.route)updateLineDetail();
   }
   async function loadLineDirectionData(route){
-    const [geometryResult,...stopResults]=await Promise.allSettled([fetchOfficialRouteGeometry(route),1,2].map((value,index)=>index===0?value:fetch(`/proxy/nodos-linea/${encodeURIComponent(route.number)}/${value}`).then(async response=>{const data=await response.json();if(!response.ok)throw new Error(data.detail||`HTTP ${response.status}`);return data;})));
+    const [geometryResult,...stopResults]=await Promise.allSettled([fetchOfficialRouteGeometry(route),1,2].map((value,index)=>index===0?value:fetch(proxyEndpoint(`/proxy/nodos-linea/${encodeURIComponent(route.number)}/${value}`)).then(async response=>{const data=await response.json();if(!response.ok)throw new Error(data.detail||`HTTP ${response.status}`);return data;})));
     if(route!==state.route)return;const geometry=geometryResult.status==='fulfilled'?geometryResult.value:null,groups=lineGeometryGroups(geometry),fallbackColor=groups.flatMap(group=>group.features).map(feature=>feature.properties?.Color).find(color=>/^#[\da-f]{6}$/i.test(color||''))||route.color;
     route.directionColors={'1':fallbackColor,'2':alternateDirectionColor(fallbackColor)};route.destinationDirections={};for(const group of groups){for(const feature of group.features){const properties=feature.properties||{},destination=properties.DestinoRut||properties.NombreRuta;if(destination)route.destinationDirections[destinationKey(destination)]=group.sense;}}
     route.directions=['1','2'].map((sense,index)=>{const group=groups.find(item=>item.sense===sense),result=stopResults[index],payload=result?.status==='fulfilled'?result.value:null,records=lineNodeRecords(payload);const stops=records.map(normalizeLineStop).filter(stop=>stop.codigo!=null);return {sense,destination:group?.destination||'',fallbackLabel:index===0?'Ida':'Vuelta',features:group?.features||[],color:route.directionColors[sense],stops,stopError:result?.status==='rejected'||!records.length};});
@@ -292,7 +294,7 @@
     let total=0,errors=0;
     try { for(const route of [...state.mapRoutes.values()]){
       try {
-      const response=await fetch(`/proxy/buses/${encodeURIComponent(route.number)}`,{headers:{Accept:'application/json'},cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.detail||`HTTP ${response.status}`);
+      const response=await fetch(proxyEndpoint(`/proxy/buses/${encodeURIComponent(route.number)}`),{headers:{Accept:'application/json'},cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.detail||`HTTP ${response.status}`);
         if(!state.mapRoutes.has(route.number))continue;
         route.lastBusSuccess=Date.now();
         const current=new Set(),records=busRecords(data);
@@ -356,7 +358,7 @@
   document.addEventListener('click',e=>{const btn=e.target.closest('[data-go]');if(!btn)return;e.preventDefault();view(btn.dataset.go);if(btn.dataset.go==='buscar')$('#directory-search').focus();});
   window.addEventListener('popstate',event=>{const name=event.state?.tussamView||location.hash.slice(1)||'inicio';view(name,{history:false});});
   $('#settings-open').addEventListener('click',()=>{$('#api-url').value=state.api;$('#settings-dialog').showModal();});
-  $('#save-api').addEventListener('click',async e=>{e.preventDefault();const url=normalizeBase($('#api-url').value);if(!/^https?:\/\//i.test(url)){toast('Escribe una URL http o https válida');return;}state.api=url;store.set('api',url);$('#settings-dialog').close();state.stops=[];state.lines=[];state.nearby=[];await loadCatalog();toast(state.lines.length?'Conexión actualizada':'No se pudo conectar con esa API');});
+  $('#save-api').addEventListener('click',async e=>{e.preventDefault();const url=normalizeBase($('#api-url').value);if(url!=='/api'&&!/^https?:\/\//i.test(url)){toast('Escribe /api o una URL http o https válida');return;}state.api=url;store.set('api',url);$('#settings-dialog').close();state.stops=[];state.lines=[];state.nearby=[];await loadCatalog();toast(state.lines.length?'Conexión actualizada':'No se pudo conectar con esa API');});
   $('#directory-search').addEventListener('input',e=>{state.query=e.target.value;state.stopLimit=120;$('#clear-search').classList.toggle('hidden',!state.query);renderDirectory();});
   $('#clear-search').addEventListener('click',()=>{$('#directory-search').value='';state.query='';state.stopLimit=120;$('#clear-search').classList.add('hidden');renderDirectory();$('#directory-search').focus();});
   $$('#line-filters .filter').forEach(btn=>btn.addEventListener('click',()=>{$$('#line-filters .filter').forEach(x=>{x.classList.toggle('active',x===btn);x.setAttribute('aria-pressed',String(x===btn));});state.filter=btn.dataset.filter;state.stopLimit=120;renderDirectory();}));

@@ -5,7 +5,10 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $appRoot = $PSScriptRoot
-$apiRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $appRoot)) 'API-TUSSAM'
+$apiRoot = Join-Path $appRoot 'API-TUSSAM'
+if (!(Test-Path (Join-Path $apiRoot 'docker-compose.yml'))) {
+    $apiRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $appRoot)) 'API-TUSSAM'
+}
 $composeFile = Join-Path $apiRoot 'docker-compose.yml'
 $envFile = Join-Path $apiRoot '.env'
 $serverFile = Join-Path $appRoot 'server.js'
