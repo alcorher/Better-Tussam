@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
+from datetime import datetime
 import json
 import re
 
@@ -34,7 +35,19 @@ class AppHandler(SimpleHTTPRequestHandler):
             if not re.fullmatch(r"[A-Z0-9]{1,4}", line):
                 self._json(400, {"detail": "Código de línea no válido"})
                 return
+            if line.isdigit():
+                line = line.zfill(2)
             self._proxy_buses(line)
+            return
+        if len(parts) == 4 and parts[:2] == ["proxy", "nodos-linea"]:
+            line, direction = parts[2].upper(), parts[3]
+            if not re.fullmatch(r"[A-Z0-9]{1,4}", line) or direction not in {"1", "2"}:
+                self._json(400, {"detail": "Línea o sentido no válido"})
+                return
+            if line.isdigit():
+                line = line.zfill(2)
+            stamp = datetime.now().astimezone().strftime("%d-%m-%YT%H:%M:%S")
+            self._proxy_line_stops(line, direction, stamp)
             return
         super().do_GET()
 
@@ -54,6 +67,22 @@ class AppHandler(SimpleHTTPRequestHandler):
         except (URLError, TimeoutError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             self._json(502, {"detail": f"No se pudieron consultar las posiciones: {exc.__class__.__name__}"})
 
+    def _proxy_line_stops(self, line, direction, stamp):
+        url = f"https://{HOST}/API/infotus-ui/nodosLinea/{line}/{direction}/{stamp}"
+        request = Request(url, headers={"Accept": "application/json", "User-Agent": "Better-TUSSAM/1.0"})
+        try:
+            with urlopen(request, timeout=12) as response:
+                payload = response.read(2_000_001)
+                if len(payload) > 2_000_000:
+                    self._json(502, {"detail": "Respuesta del servicio demasiado grande"})
+                    return
+                data = json.loads(payload.decode("utf-8-sig"))
+                self._json(200, data, cache_seconds=45)
+        except HTTPError as exc:
+            self._json(502, {"detail": f"El servicio de paradas respondió HTTP {exc.code}"})
+        except (URLError, TimeoutError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            self._json(502, {"detail": f"No se pudieron consultar las paradas: {exc.__class__.__name__}"})
+
     def _json(self, status, data, cache_seconds=0):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -70,6 +99,7 @@ if __name__ == "__main__":
     print(f"App TUSSAM disponible en http://localhost:{PORT}")
     print("API de líneas/paradas: configura tu instancia en los ajustes de la app.")
     print("Pasarela de posiciones: /proxy/buses/{LINEA} (proxy local; servicio upstream no oficial).")
+    print("Pasarela de paradas por sentido: /proxy/nodos-linea/{LINEA}/{1|2}.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

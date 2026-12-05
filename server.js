@@ -80,6 +80,34 @@ async function proxyBusPositions(line, response) {
   }
 }
 
+async function proxyLineStops(line, direction, response) {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  const stamp = `${pad(now.getDate())}-${pad(now.getMonth() + 1)}-${now.getFullYear()}T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const upstream = await fetch(
+      `https://${upstreamHost}/API/infotus-ui/nodosLinea/${line}/${direction}/${stamp}`,
+      { headers: { Accept: "application/json", "User-Agent": "Better-TUSSAM/1.0" }, signal: controller.signal },
+    );
+    if (!upstream.ok) {
+      sendJson(response, 502, { detail: `El servicio de paradas respondió HTTP ${upstream.status}` });
+      return;
+    }
+    const payload = await upstream.text();
+    if (Buffer.byteLength(payload, "utf8") > 2_000_000) {
+      sendJson(response, 502, { detail: "Respuesta del servicio demasiado grande" });
+      return;
+    }
+    sendJson(response, 200, JSON.parse(payload.replace(/^\uFEFF/, "")), 45);
+  } catch (error) {
+    sendJson(response, 502, { detail: `No se pudieron consultar las paradas: ${error.name}` });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 const server = http.createServer((request, response) => {
   if (request.method !== "GET" && request.method !== "HEAD") {
     response.writeHead(405, { Allow: "GET, HEAD" });
@@ -99,12 +127,24 @@ const server = http.createServer((request, response) => {
 
   const parts = pathname.split("/");
   if (parts.length === 3 && parts[0] === "proxy" && parts[1] === "buses") {
-    const line = parts[2].toUpperCase();
+    let line = parts[2].toUpperCase();
     if (!/^[A-Z0-9]{1,4}$/.test(line)) {
       sendJson(response, 400, { detail: "Código de línea no válido" });
       return;
     }
+    if (/^\d+$/.test(line)) line = line.padStart(2, "0");
     proxyBusPositions(line, response);
+    return;
+  }
+  if (parts.length === 4 && parts[0] === "proxy" && parts[1] === "nodos-linea") {
+    let line = parts[2].toUpperCase();
+    const direction = parts[3];
+    if (!/^[A-Z0-9]{1,4}$/.test(line) || !["1", "2"].includes(direction)) {
+      sendJson(response, 400, { detail: "Línea o sentido no válido" });
+      return;
+    }
+    if (/^\d+$/.test(line)) line = line.padStart(2, "0");
+    proxyLineStops(line, direction, response);
     return;
   }
 
@@ -133,6 +173,7 @@ const server = http.createServer((request, response) => {
 
 server.listen(port, "127.0.0.1", () => {
   console.log(`TUSSAM app y proxy de buses disponibles en http://localhost:${port}`);
+  console.log("Proxy de paradas por sentido disponible en /proxy/nodos-linea/{LINEA}/{1|2}");
 });
 
 server.on("error", (error) => {

@@ -10,7 +10,7 @@
     api: store.get('api', 'http://localhost:8081'), stops: [], lines: [], nearby: [], favorites: store.get('favorites', []), favoriteDetails: store.get('favoriteDetails', {}),
     selected: null, filter: 'all', query: '', location: null, map: null, markers: [], mapReady: false, toastTimer: null,
     route: null, mapRoutes: new Map(), mapLineIntent: new Set(), lineMetadata: new Map(), theme: store.get('theme','dark'), busMarkers: new Map(), busTimer: null,
-    currentView:'inicio',detailReturnView:'buscar',stopLimit:120,busRefreshing:false,installPrompt:null,arrivalTimer:null,arrivalBusy:false
+    currentView:'inicio',detailReturnView:'buscar',stopLimit:120,busRefreshing:false,installPrompt:null,arrivalTimer:null,arrivalBusy:false,lineDetailTimer:null,lineDetailMap:null,lineDetailMapLayer:null
   };
   const sevilla = { lat: 37.3891, lon: -5.9845 };
   const officialLineLayer = 'https://services7.arcgis.com/jj1NqXxfLjbkZQH0/ArcGIS/rest/services/transporte_WFL1/FeatureServer/0/query';
@@ -20,6 +20,7 @@
   const safe = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
   const lineKind = (n) => /^T/i.test(n) ? 'tram' : /^[CE]/i.test(n) ? 'circular' : '';
   const lineKey = value => String(value??'').trim().toLocaleUpperCase('es').replace(/^0+(?=\d)/,'');
+  const destinationKey = value => String(value??'').trim().toLocaleUpperCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Z0-9]/g,'');
   const lineColor = (line) => {
     const key=lineKey(line?.numero??line?.linea??line?.LabelLinea);
     const official = state.lineMetadata.get(key)?.color ?? line?.color ?? line?.color_hex ?? line?.colorHex ?? line?.colorLinea;
@@ -120,6 +121,8 @@
     state.currentView=name;
     if(name!=='detalle'&&state.arrivalTimer){clearInterval(state.arrivalTimer);state.arrivalTimer=null;state.arrivalBusy=false;}
     if(name==='detalle'&&state.selected&&!state.arrivalTimer){state.arrivalTimer=setInterval(()=>loadArrivals(),30000);if(!history)loadArrivals();}
+    if(name!=='buscar'&&state.lineDetailTimer){clearInterval(state.lineDetailTimer);state.lineDetailTimer=null;state.lineDetailMap?.remove();state.lineDetailMap=null;state.lineDetailMapLayer=null;}
+    if(name==='buscar'&&state.route?.directions?.length&&!state.lineDetailTimer){refreshLineDetailBuses();state.lineDetailTimer=setInterval(()=>refreshLineDetailBuses(),25000);}
     if(name!=='mapa'&&state.busTimer){clearInterval(state.busTimer);state.busTimer=null;}
     if (name === 'mapa') { renderMapLineOptions(); initMap(); if(state.mapRoutes.size){if(!state.busTimer)state.busTimer=setInterval(refreshBusPositions,25000);refreshBusPositions();} }
     window.scrollTo({ top:0, behavior:'smooth' });
@@ -215,6 +218,48 @@
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
     try {const response=await fetch(`${officialLineLayer}?${params}`,{signal:controller.signal,headers:{Accept:'application/geo+json, application/json'}});if(!response.ok)throw new Error(`GIS HTTP ${response.status}`);const data=await response.json();if(data.error)throw new Error(data.error.message||'Servicio de recorridos no disponible');route.geometry=data;return data;}finally{clearTimeout(timer);}
   }
+  function lineGeometryGroups(geometry){
+    const groups=new Map();for(const feature of geometry?.features||[]){const properties=feature.properties||{},key=String(properties.DestinoRut||properties.NombreRuta||properties.Ruta||'Recorrido');if(!groups.has(key))groups.set(key,[]);groups.get(key).push(feature);}
+    return [...groups.entries()].sort(([a],[b])=>a.localeCompare(b,'es')).map(([destination,features],index)=>{const properties=features[0]?.properties||{},routeId=String(properties.Ruta||''),raw=String(properties.Sentido??properties.SentidoRut??properties.Direction??'');const sense=/^[12]$/.test(raw)?raw:/[12]$/.test(routeId)?routeId.slice(-1):String(index+1);return {sense,destination,features};}).sort((a,b)=>a.sense.localeCompare(b.sense));
+  }
+  function lineNodeRecords(data){if(Array.isArray(data))return data;for(const key of ['result','paradas','nodos','nodosLinea','nodes','items','results','data'])if(Array.isArray(data?.[key]))return data[key];return [];}
+  function lineStopValue(value){if(value==null)return '';if(typeof value==='string'||typeof value==='number')return String(value);if(Array.isArray(value)){for(const item of value){const text=lineStopValue(item);if(text)return text;}return '';}if(typeof value==='object'){for(const key of ['nombre','name','descripcion','description','denominacion','label','texto','value','es','es_ES','codigo','codigoParada','id','numero']){const text=lineStopValue(value[key]);if(text)return text;}}return '';}
+  function normalizeLineStop(node){const nested=node.parada&&typeof node.parada==='object'?node.parada:{};const rawCode=node.codigo??node.codigoParada??node.codParada??node.nodo??(typeof node.parada==='object'?nested.codigo??nested.id:node.parada)??node.id??node.stop_id;const code=lineStopValue(rawCode);const known=state.stops.find(stop=>String(stop.codigo)===String(code));const lat=Number(node.latitud??node.latitude??node.lat??node.y??known?.latitud),lon=Number(node.longitud??node.longitude??node.lon??node.lng??node.x??known?.longitud);const rawName=node.nombre??node.descripcion??node.name??nested.nombre??nested.descripcion??nested.name;const nombre=lineStopValue(rawName)||lineStopValue(known?.nombre)||lineStopValue(nested)||`Parada ${code||known?.codigo||''}`;return {...known,...node,codigo:code||known?.codigo,nombre,latitud:Number.isFinite(lat)?lat:known?.latitud,longitud:Number.isFinite(lon)?lon:known?.longitud};}
+  function selectedLineDirection(route=state.route){return route?.directions?.find(direction=>direction.sense===route.activeDirection)||route?.directions?.[0]||null;}
+  function renderLineDirectionStops(){
+    const route=state.route,root=$('#line-direction-stops'),direction=selectedLineDirection(route);if(!root||!route)return;
+    const stops=direction?.stops||[];root.innerHTML=stops.length?stops.map((stop,index)=>{const address=stop.direccion_completa||[stop.calle,stop.numero].filter(Boolean).join(' ')||'';const terminal=index===0||index===stops.length-1;return `<li class="line-stop-item ${terminal?'terminal':''}"><span class="line-stop-marker" aria-hidden="true"></span><button class="line-stop-card" data-stop="${safe(stop.codigo)}"><span class="line-stop-copy"><strong>${safe(stop.nombre||`Parada ${stop.codigo}`)}</strong><small>Nº ${safe(stop.codigo)}${address?` · ${safe(address)}`:''}</small></span><span class="line-stop-badge" style="--line-color:${safe(direction?.color||route.color)};--line-text:${lineTextColor(direction?.color||route.color)}">${safe(route.number)}</span></button></li>`;}).join(''):`<li class="line-direction-empty"><span class="material">route</span>${direction?.stopError?'No se pudieron cargar las paradas de este sentido. Vuelve a intentarlo más tarde.':'No hay paradas disponibles para este sentido ahora.'}</li>`;
+  }
+  function updateLineDetail(){
+    const route=state.route;if(!route||!$('#line-direction-tabs'))return;const direction=selectedLineDirection(route),directions=route.directions||[];
+    $('#line-direction-tabs').innerHTML=directions.map(item=>`<button class="line-direction-tab ${item.sense===route.activeDirection?'active':''}" data-line-direction="${safe(item.sense)}" aria-pressed="${item.sense===route.activeDirection}"><strong>${item.sense==='1'?'Ida':'Vuelta'}</strong><small>Hacia ${safe(item.destination||item.fallbackLabel)}</small></button>`).join('');
+    const buses=route.buses||[],inDirection=buses.filter(bus=>bus.sense===route.activeDirection),unknown=buses.filter(bus=>!bus.sense).length;
+    $('#line-live-status').innerHTML=route.busError?'<span class="line-live-dot offline"></span>No se pudo consultar la ubicación de los autobuses.':`<span class="line-live-dot ${inDirection.length?'live':''}"></span><strong>${inDirection.length} ${inDirection.length===1?'autobús':'autobuses'}</strong> en este sentido${unknown?` · ${unknown} sin sentido identificado`:''}<small>Posición en tiempo real</small>`;
+    const listMode=route.detailView!=='mapa';$('#line-stops-panel').hidden=!listMode;$('#line-map-panel').hidden=listMode;
+    $$('[data-line-view]').forEach(button=>{const active=button.dataset.lineView===(listMode?'paradas':'mapa');button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));});
+    $('#line-stop-count').textContent=direction?.stops?.length||'—';renderLineDirectionStops();if(!listMode)renderLineDetailMap(route,direction);
+  }
+  function renderLineDetailMap(route,direction){
+    const root=$('#line-live-map');if(!root||!window.L)return;
+    if(!state.lineDetailMap){state.lineDetailMap=L.map(root,{zoomControl:false}).setView([sevilla.lat,sevilla.lon],13);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(state.lineDetailMap);L.control.zoom({position:'bottomright'}).addTo(state.lineDetailMap);state.lineDetailMapLayer=L.layerGroup().addTo(state.lineDetailMap);}
+    setTimeout(()=>state.lineDetailMap?.invalidateSize(),80);state.lineDetailMapLayer.clearLayers();const bounds=L.latLngBounds();
+    if(direction?.features?.length){const geometryLayer=L.geoJSON({type:'FeatureCollection',features:direction.features},{style:()=>({color:direction.color||route.color,weight:6,opacity:.9,lineCap:'round',lineJoin:'round'})}).addTo(state.lineDetailMapLayer);if(geometryLayer.getBounds().isValid())bounds.extend(geometryLayer.getBounds());}
+    for(const stop of direction?.stops||[]){if(!Number.isFinite(+stop.latitud)||!Number.isFinite(+stop.longitud))continue;L.circleMarker([+stop.latitud,+stop.longitud],{radius:5,weight:2,color:'#fff',fillColor:direction.color||route.color,fillOpacity:1}).bindPopup(`<strong>${safe(stop.nombre||`Parada ${stop.codigo}`)}</strong><br>#${safe(stop.codigo)}`).addTo(state.lineDetailMapLayer);bounds.extend([+stop.latitud,+stop.longitud]);}
+    const buses=(route.buses||[]).filter(bus=>bus.sense===route.activeDirection);for(const bus of buses){if(!bus.position)continue;const color=route.directionColors?.[bus.sense]||direction?.color||route.color,icon=L.divIcon({className:'',html:`<span class="bus-marker" style="--line-color:${safe(color)}">directions_bus</span>`,iconSize:[36,36],iconAnchor:[18,18]});L.marker(bus.position,{icon,zIndexOffset:1000}).bindPopup(`<div class="bus-popup"><strong>Línea ${safe(route.number)} · ${safe(bus.label)}</strong><span>${safe(direction?.destination||'Sentido '+(bus.sense==='1'?'ida':'vuelta'))}</span></div>`).addTo(state.lineDetailMapLayer);bounds.extend(bus.position);}
+    if(bounds.isValid())state.lineDetailMap.fitBounds(bounds.pad(.12));else state.lineDetailMap.setView([sevilla.lat,sevilla.lon],13);
+  }
+  async function refreshLineDetailBuses(route=state.route){
+    if(!route||route!==state.route)return;try{const response=await fetch(`/proxy/buses/${encodeURIComponent(route.number)}`,{headers:{Accept:'application/json'},cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.detail||`HTTP ${response.status}`);route.buses=busRecords(data).map((bus,index)=>({raw:bus,position:busPosition(bus),sense:busDirection(bus,route),label:bus.vehiculo??bus.vehicle??bus.coche??bus.id??`Bus ${index+1}`})).filter(bus=>bus.position);route.busError=false;}catch{route.buses=[];route.busError=true;}if(route===state.route)updateLineDetail();
+  }
+  async function loadLineDirectionData(route){
+    const [geometryResult,...stopResults]=await Promise.allSettled([fetchOfficialRouteGeometry(route),1,2].map((value,index)=>index===0?value:fetch(`/proxy/nodos-linea/${encodeURIComponent(route.number)}/${value}`).then(async response=>{const data=await response.json();if(!response.ok)throw new Error(data.detail||`HTTP ${response.status}`);return data;})));
+    if(route!==state.route)return;const geometry=geometryResult.status==='fulfilled'?geometryResult.value:null,groups=lineGeometryGroups(geometry),fallbackColor=groups.flatMap(group=>group.features).map(feature=>feature.properties?.Color).find(color=>/^#[\da-f]{6}$/i.test(color||''))||route.color;
+    route.directionColors={'1':fallbackColor,'2':alternateDirectionColor(fallbackColor)};route.destinationDirections={};for(const group of groups){for(const feature of group.features){const properties=feature.properties||{},destination=properties.DestinoRut||properties.NombreRuta;if(destination)route.destinationDirections[destinationKey(destination)]=group.sense;}}
+    route.directions=['1','2'].map((sense,index)=>{const group=groups.find(item=>item.sense===sense),result=stopResults[index],payload=result?.status==='fulfilled'?result.value:null,records=lineNodeRecords(payload);const stops=records.map(normalizeLineStop).filter(stop=>stop.codigo!=null);return {sense,destination:group?.destination||'',fallbackLabel:index===0?'Ida':'Vuelta',features:group?.features||[],color:route.directionColors[sense],stops,stopError:result?.status==='rejected'||!records.length};});
+    state.stops=mergeByCode(state.stops,route.directions.flatMap(direction=>direction.stops));
+    route.activeDirection=route.activeDirection||'1';route.detailView='paradas';updateLineDetail();await refreshLineDetailBuses(route);if(route===state.route&&!state.lineDetailTimer)state.lineDetailTimer=setInterval(()=>refreshLineDetailBuses(),25000);
+  }
+  function disposeLineDetail(){if(state.lineDetailTimer){clearInterval(state.lineDetailTimer);state.lineDetailTimer=null;}state.lineDetailMap?.remove();state.lineDetailMap=null;state.lineDetailMapLayer=null;}
   function clearBusMarkers(lineNumber) { if(!lineNumber&&state.busTimer){clearInterval(state.busTimer);state.busTimer=null;} for(const [id,marker] of state.busMarkers){if(!lineNumber||id.startsWith(`${lineNumber}:`)){state.map?.removeLayer(marker);state.busMarkers.delete(id);}} }
   function setBusFeed(kind,text){const badge=$('#bus-feed-state');badge.className=`bus-feed-state ${kind}`;badge.querySelector('span').textContent=text;}
   function busRecords(data) {
@@ -234,12 +279,12 @@
     return [lat,lon];
   }
   function busDirection(bus,route) {
-    const raw=bus.sentido??bus.direction??bus.direccion??bus.sentidoNombre??bus.directionName;
+    const raw=bus.sentido??bus.direction??bus.direccion??bus.sentidoNombre??bus.directionName??bus.codigoSentido??bus.codSentido??bus.idSentido;
     const value=String(raw??'').trim().toLocaleLowerCase('es');
     if(/^(?:sentido\s*)?1\b/.test(value)||/\b(ida|salida|outbound)\b/.test(value))return '1';
     if(/^(?:sentido\s*)?2\b/.test(value)||/\b(vuelta|regreso|inbound)\b/.test(value))return '2';
     const destination=String(bus.destino??bus.DestinoRut??bus.destination??'').trim().toLocaleUpperCase('es');
-    return route.destinationDirections?.[destination]||'';
+    return route.destinationDirections?.[destinationKey(destination)]||'';
   }
   async function refreshBusPositions() {
     if(!state.mapRoutes.size||!state.map||state.busRefreshing) return;
@@ -282,7 +327,7 @@
     const orderedDirections=[...directions.entries()].sort(([a],[b])=>a.localeCompare(b,'es'));const bounds=L.latLngBounds();
     const officialColor=orderedDirections.flatMap(([,features])=>features).map(f=>f.properties?.Color).find(color=>/^#[\da-f]{6}$/i.test(color||''))||route.color;
     route.directionColors={'1':officialColor,'2':alternateDirectionColor(officialColor)};route.destinationDirections={};
-    orderedDirections.forEach(([destination,features],index)=>{const properties=features[0]?.properties||{},routeId=String(properties.Ruta||''),rawSense=String(properties.Sentido??properties.SentidoRut??properties.Direction??'');const routeSense=/^[12]$/.test(rawSense)?rawSense:/[12]$/.test(routeId)?routeId.slice(-1):String(index+1);const color=route.directionColors[routeSense]||route.directionColors['1'];for(const feature of features){const name=String(feature.properties?.DestinoRut||feature.properties?.NombreRuta||'').trim().toLocaleUpperCase('es');if(name)route.destinationDirections[name]=routeSense;}const layer=L.geoJSON({type:'FeatureCollection',features},{style:()=>({color,weight:6,opacity:.95,lineCap:'round',lineJoin:'round'})}).addTo(mapLayer);if(layer.getBounds().isValid())bounds.extend(layer.getBounds());});
+    orderedDirections.forEach(([destination,features],index)=>{const properties=features[0]?.properties||{},routeId=String(properties.Ruta||''),rawSense=String(properties.Sentido??properties.SentidoRut??properties.Direction??'');const routeSense=/^[12]$/.test(rawSense)?rawSense:/[12]$/.test(routeId)?routeId.slice(-1):String(index+1);const color=route.directionColors[routeSense]||route.directionColors['1'];for(const feature of features){const name=feature.properties?.DestinoRut||feature.properties?.NombreRuta;if(name)route.destinationDirections[destinationKey(name)]=routeSense;}const layer=L.geoJSON({type:'FeatureCollection',features},{style:()=>({color,weight:6,opacity:.95,lineCap:'round',lineJoin:'round'})}).addTo(mapLayer);if(layer.getBounds().isValid())bounds.extend(layer.getBounds());});
     if(bounds.isValid()&&state.mapRoutes.size===1)state.map.fitBounds(bounds.pad(.1));
     route.stops.filter(s=>Number.isFinite(+s.latitud)&&Number.isFinite(+s.longitud)).forEach(stop=>{const marker=L.circleMarker([+stop.latitud,+stop.longitud],{radius:5,weight:2,color:'#fff',fillColor:route.color,fillOpacity:.98}).bindPopup(`<div class="route-stop-popup"><strong>${safe(stop.nombre||`Parada ${stop.codigo}`)}</strong><span>#${safe(stop.codigo)} · Línea ${safe(route.number)}</span><br><button data-map-route-stop="${safe(stop.codigo)}">Ver llegadas</button></div>`).addTo(mapLayer);marker.on('popupopen',ev=>{ev.popup.getElement().querySelector('[data-map-route-stop]')?.addEventListener('click',()=>openStop(state.stops.find(s=>String(s.codigo)===String(stop.codigo))||stop));});});
     $('#route-source-note').textContent=orderedDirections.length?`Línea ${route.number}: recorrido oficial por sentido; ida y vuelta aparecen con trazo continuo y colores distintos. Las paradas proceden de API-TUSSAM.`:error?`Línea ${route.number}: el recorrido oficial no está disponible ahora; mostramos solo sus paradas para evitar inventar conexiones. No se pudo consultar la geometría GIS.`:`Línea ${route.number}: la capa oficial no publica geometría. Mostramos solo las paradas para evitar inventar el trazado.`;
@@ -320,6 +365,8 @@
   $('#favorites-list').addEventListener('click',e=>{const btn=e.target.closest('[data-stop]');if(btn)openStop(favoriteStop(btn.dataset.stop));});
   $('#all-favorites-list').addEventListener('click',e=>{const remove=e.target.closest('[data-remove-favorite]');if(remove){const code=String(remove.dataset.removeFavorite);state.favorites=state.favorites.filter(item=>String(item)!==code);delete state.favoriteDetails[code];store.set('favorites',state.favorites);store.set('favoriteDetails',state.favoriteDetails);renderHomeStops();renderAllFavorites();toast('Parada eliminada de favoritas');return;}const stopBtn=e.target.closest('[data-stop]');if(stopBtn)openStop(favoriteStop(stopBtn.dataset.stop));});
   $('#directory-results').addEventListener('click',async e=>{
+    const directionButton=e.target.closest('[data-line-direction]');if(directionButton&&state.route){state.route.activeDirection=directionButton.dataset.lineDirection;updateLineDetail();return;}
+    const lineViewButton=e.target.closest('[data-line-view]');if(lineViewButton&&state.route){state.route.detailView=lineViewButton.dataset.lineView;updateLineDetail();return;}
     if(e.target.closest('[data-more-stops]')){state.stopLimit+=120;renderDirectory();return;}
     const mapRoute=e.target.closest('#show-line-map');
     if(mapRoute){await openRouteOnMap();return;}
@@ -332,11 +379,13 @@
         const stops=asArray(await api(`/lineas/${encodeURIComponent(number)}/paradas`));
         if(!stops.length){toast(`No hay recorrido disponible para la línea ${number}`);return;}
         const lineName=match?.nombre||`Línea ${number}`;
-        state.route={number,name:lineName,stops};
-        $('#directory-results').innerHTML=`<button class="back-link" id="line-back"><span class="material">arrow_back</span> Volver a líneas y paradas</button><div class="page-title"><p class="eyebrow">LÍNEA ${safe(number)}</p><h2 style="margin:0;font-size:20px">${safe(lineName)}</h2><p class="muted">${stops.length} paradas del recorrido</p></div><button class="primary-btn line-map-action" id="show-line-map"><span class="material">map</span> Ver paradas y autobuses en el mapa</button>${stops.map(s=>renderStop(s,NaN)).join('')}`;
+        disposeLineDetail();const route={number,name:lineName,stops,color:lineColor(match||{numero:number}),directions:[],buses:[],detailView:'paradas'};state.route=route;
+        const routeColor=lineColor(match||{numero:number});
+        $('#directory-results').innerHTML=`<div class="line-detail"><button class="back-link" id="line-back"><span class="material">arrow_back</span> Líneas y paradas</button><header class="line-detail-header"><span class="line-detail-badge" style="--line-color:${safe(routeColor)};--line-text:${lineTextColor(routeColor)}">${safe(number)}</span><div class="line-detail-title"><p class="eyebrow">LÍNEA TUSSAM</p><h2>${safe(lineName)}</h2><p>Recorrido y servicio en tiempo real</p></div></header><div class="line-direction-tabs" id="line-direction-tabs"><button class="line-direction-tab active" data-line-direction="1" aria-pressed="true" disabled><strong>Ida</strong><small>Cargando destino…</small></button><button class="line-direction-tab" data-line-direction="2" aria-pressed="false" disabled><strong>Vuelta</strong><small>Cargando destino…</small></button></div><div class="line-live-status" id="line-live-status"><span class="line-live-dot"></span>Consultando autobuses…</div><div class="line-display-toggle" role="group" aria-label="Vista del recorrido"><button class="active" data-line-view="paradas" aria-pressed="true"><span class="material">format_list_bulleted</span> Paradas</button><button data-line-view="mapa" aria-pressed="false"><span class="material">map</span> Mapa</button></div><div id="line-stops-panel"><div class="line-stops-heading"><div><p class="eyebrow">RECORRIDO</p><h3>Paradas del sentido</h3></div><span class="line-stop-count" id="line-stop-count">—</span></div><ol class="line-stop-list" id="line-direction-stops" style="--line-color:${safe(routeColor)}"><li class="line-direction-empty"><span class="material">sync</span>Cargando paradas de ida…</li></ol></div><div id="line-map-panel" hidden><div id="line-live-map" class="line-live-map" role="img" aria-label="Mapa del recorrido y autobuses de la línea"></div><p class="line-map-caption">El mapa muestra los autobuses que TUSSAM comunica para el sentido seleccionado.</p></div></div>`;
         $('#results-count').textContent=`Recorrido ${number}`;
-        $('#directory-results #line-back').addEventListener('click',()=>{state.route=null;renderDirectory();});
+        $('#directory-results #line-back').addEventListener('click',()=>{disposeLineDetail();state.route=null;renderDirectory();});
         state.stops=mergeByCode(state.stops,stops);
+        loadLineDirectionData(route);
       }catch(error){toast(`No se pudo cargar el recorrido: ${error.message}`);}
     }
   });
