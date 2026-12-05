@@ -4,7 +4,7 @@
 
 App web personal para consultar el transporte urbano de Sevilla desde el móvil. La marca de la interfaz es Better TUSSAM. El diseño toma como referencia las pantallas HTML de Stitch y el sistema visual `tussam_seville_design_system.md`: tema oscuro, acento rojo TUSSAM, tipografía legible y tiempos de llegada destacados.
 
-La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript nativo. No usa un framework ni necesita un paso de compilación. El repositorio no incluye los HTML de referencia ni el sistema visual porque no se ha verificado su licencia de redistribución.
+La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript nativo. Cada pantalla vive en su propio fragmento HTML dentro de `screens/`; `bootstrap.js` los carga y luego inicia el estado compartido y los servicios de `app.js`. No usa un framework ni necesita un paso de compilación local. Para Vercel se usa un script pequeño que prepara los archivos estáticos. El repositorio no incluye los HTML de referencia ni el sistema visual porque no se ha verificado su licencia de redistribución.
 
 ## Qué hay implementado
 
@@ -22,16 +22,21 @@ La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript na
 - **Avisos y créditos:** enlace directo al listado de avisos de TUSSAM y pantalla de créditos accesible desde la pestaña Avisos.
 - **PWA:** manifiesto, icono, instalación en navegadores compatibles y caché del shell para abrir la interfaz sin conexión. Los datos en vivo, las teselas y los recursos CDN requieren internet.
 - **Accesibilidad:** etiquetas semánticas para mapa y resultados, estado accesible en filtros, foco visible y reducción de animación cuando el sistema lo solicita.
+- **Preparación de Vercel:** el repositorio API-TUSSAM está enlazado como submódulo Git público. `vercel.json` define dos servicios FastAPI bajo un mismo despliegue y dominio: `vercel_web.py` sirve el frontend compilado y `vercel_api.py` monta la API bajo `/api`, adapta los proxies de buses/paradas y copia la base de datos a `/tmp`; desactiva el scheduler semanal.
 
 ## Archivos
 
-- `index.html`: estructura de pantallas, navegación y diálogos de configuración/paradas.
+- `index.html`: shell común de la app, navegación y diálogos de configuración/paradas.
+- `screens/*.html`: una plantilla HTML por pantalla (Inicio, Buscar, Mapa, Avisos, Favoritas, Créditos y Detalle).
+- `bootstrap.js`: carga las pantallas antes de iniciar la app y muestra un estado de error si no puede hacerlo.
 - `styles.css`: estilos adaptables para escritorio y móvil.
 - `app.js`: estado, navegación, persistencia local, llamadas HTTP, búsqueda, mapa y ubicación.
 - `server.py`: servidor estático de desarrollo y proxy local acotado para posiciones de autobuses y paradas por sentido.
 - `server.js`: alternativa Node.js para servir la app y los proxies cuando Python no está instalado.
 - `manifest.webmanifest`, `service-worker.js` e `icons/tussam.svg`: configuración de instalación y caché del shell PWA.
 - `start-project.ps1`: arranca la API con Docker Compose, espera su health check e inicia la app.
+- `API-TUSSAM/`: submódulo público del backend FastAPI comunitario; conserva su licencia PolyForm Noncommercial.
+- `vercel.json`, `vercel_api.py`, `vercel_web.py`, `scripts/build-vercel-web.mjs`: servicios y adaptación de despliegue para Vercel.
 - `README.md`: guía breve para iniciar y conectar el servicio.
 - `creditos.md`: fuentes, atribuciones y límites de las licencias externas.
 - `LICENSE`: licencia MIT del código original de la aplicación.
@@ -55,9 +60,11 @@ El mapa consulta las geometrías completas de línea y sentido en la capa públi
 
 Para vehículos, `server.py` consulta `https://reddelineas.tussam.es/api/infotus-ui/buses/{linea}` y entrega el JSON al navegador desde el mismo origen. La respuesta contiene los buses en `result`, con `latitudE6` y `longitudE6` en grados multiplicados por un millón. Para paradas por sentido usa `https://reddelineas.tussam.es/API/infotus-ui/nodosLinea/{linea}/{sentido}/{fecha}`. Son endpoints internos de TUSSAM, no APIs oficiales documentadas para terceros; pueden cambiar, fallar o devolver listas vacías. Los marcadores solo aparecen con posiciones recibidas, nunca se calculan a partir de los tiempos de llegada.
 
-La URL inicial es `http://localhost:8081`. Se puede cambiar en los ajustes de la app. Las llamadas llevan una cabecera `X-Device-ID` para que la API aplique su límite por dispositivo. Solo se hacen peticiones de lectura; no se guarda una clave de sincronización.
+La URL inicial es `http://localhost:8081` en local y `/api` cuando se abre bajo HTTPS en producción. Se puede cambiar en los ajustes de la app. Las llamadas llevan una cabecera `X-Device-ID` para que la API aplique su límite por dispositivo. Solo se hacen peticiones de lectura; no se guarda una clave de sincronización.
 
-La documentación enlazada no indica una instancia pública de producción. Para datos reales hace falta arrancar la API por separado. Su licencia es PolyForm Noncommercial 1.0.0; revisar las condiciones del repositorio antes de distribuir o usar comercialmente ese servicio.
+En Vercel, la API de TUSSAM bloquea con `403` las solicitudes de tiempo real que llegan desde las IP de centro de datos. `cloudflare-worker/` contiene una pasarela Worker de solo lectura para los endpoints TUSSAM usados por la app. Para habilitar llegadas, buses y nodos de recorrido en producción, despliega el Worker y define `TUSSAM_EDGE_API` en el proyecto Vercel con la URL `workers.dev`, luego vuelve a desplegar. La ficha de línea usa de respaldo `GET /lineas/{numero}/paradas`, agrupando los registros locales por `sentido` y `orden`, para que la lista de paradas siga apareciendo incluso si `nodosLinea` no responde.
+
+La API enlazada está incluida en `API-TUSSAM/` como submódulo, por lo que su versión desplegada queda fijada al commit señalado por el repositorio de la app. Su licencia es PolyForm Noncommercial 1.0.0; revisar las condiciones del repositorio antes de distribuir o usar comercialmente ese servicio.
 
 ## Cómo ejecutar la app
 
@@ -68,7 +75,7 @@ Desde PowerShell, abre la carpeta que contiene `index.html` y ejecuta este scrip
 .\start-project.ps1 -RebuildApi
 ```
 
-Abre `http://localhost:5173`. El script requiere Docker Desktop, Node.js y el repositorio API-TUSSAM en `..\..\API-TUSSAM`; también genera una clave local si el backend no tiene `.env`. Si Python está instalado, `python server.py` inicia únicamente el servidor web y su pasarela de buses. `python -m http.server 5173` sirve solo archivos estáticos y no habilita posiciones de vehículos. Abrir el HTML directamente puede impedir las peticiones del navegador a las API.
+Abre `http://localhost:5173`. El script requiere Docker Desktop, Node.js y el submódulo `API-TUSSAM/`; también genera una clave local si el backend no tiene `.env`. Si Python está instalado, `python server.py` inicia únicamente el servidor web y sus pasarelas. `python -m http.server 5173` sirve solo archivos estáticos y no habilita posiciones de vehículos. Abrir el HTML directamente puede impedir las peticiones del navegador a las API.
 
 ## Cómo ejecutar la API local
 
@@ -84,7 +91,7 @@ Comprueba `http://localhost:8081/health`. Después abre la app en `http://localh
 ## Qué falta o conviene abordar después
 
 1. **Verificación integral:** comprobar en navegador y dispositivos que las capas múltiples, los colores por sentido y los marcadores GPS se corresponden visualmente. El feed de posiciones es interno y puede variar.
-2. **Instancia y despliegue:** decidir dónde alojar la API y la app, configurar HTTPS, CORS y URL de producción. No hay endpoint público preconfigurado.
+2. **Despliegue Vercel:** subir los cambios a GitHub, importar el repositorio con soporte de submódulos y comprobar el build de ambos servicios y sus rutas compartidas. Services está en beta; confirmar su disponibilidad en la cuenta.
 3. **Datos de servicio:** integrar incidencias solo si TUSSAM o una fuente fiable ofrece un endpoint utilizable. Hasta entonces, mantener explícito que los avisos no están disponibles en esta API.
 4. **PWA y accesibilidad:** el shell ya se instala y abre sin conexión; completar una revisión con lector de pantalla y pruebas en móviles. Los servicios, el mapa y las fuentes externas no están disponibles sin internet.
 5. **Mapa y privacidad:** valorar agrupación de marcadores y explicar/confirmar el uso de ubicación al usuario antes de publicarla. Supervisar los cambios de la capa GIS y del endpoint privado de vehículos.
@@ -95,5 +102,6 @@ Comprueba `http://localhost:8081/health`. Después abre la app en `http://localh
 - Leaflet 1.9.4 y teselas de OpenStreetMap para el mapa.
 - Google Fonts para Plus Jakarta Sans, JetBrains Mono y Material Symbols.
 - API-TUSSAM para catálogo, recorridos y tiempos.
+- Vercel Services, FastAPI Runtime y Git submodules para el despliegue opcional todo-en-uno.
 
 Si una dependencia externa no carga, las funciones que dependen de ella pueden quedar limitadas. La interfaz no incorpora todavía los recursos del mapa ni las fuentes de forma local.

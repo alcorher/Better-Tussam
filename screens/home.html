@@ -1,0 +1,13 @@
+<section class="view active" id="view-home" aria-labelledby="home-title">
+        <div class="welcome"><div><p class="eyebrow">TU CIUDAD, EN MOVIMIENTO</p><h1 id="home-title">Hola, viajero<span class="red-dot">.</span></h1><p class="muted">¿A dónde vamos hoy?</p></div><div class="date-chip"><span class="material">schedule</span><span id="clock">--:--</span></div></div>
+        <button class="search-launch" data-go="buscar"><span class="material">search</span><span>Busca una línea o una parada</span><span class="keycap">⌘ K</span></button>
+        <div class="home-actions"><button class="home-action" data-go="mapa"><span class="material">map</span><span><strong>Explorar mapa</strong><small>Paradas, líneas y autobuses</small></span><span class="material">arrow_forward</span></button><button class="home-action" data-go="buscar"><span class="material">alt_route</span><span><strong>Ver líneas</strong><small>Consulta paradas y recorridos</small></span><span class="material">arrow_forward</span></button></div>
+        <div class="section-heading"><div><p class="eyebrow">A UN PASO DE TI</p><h2 id="nearby-heading">Paradas en el centro</h2></div><button class="text-action" id="locate-btn"><span class="material">my_location</span> Mi ubicación</button></div>
+        <p id="location-note" class="location-note" role="status" hidden></p>
+        <div class="nearby-list" id="nearby-list"><div class="skeleton"></div><div class="skeleton"></div></div>
+        <div class="section-heading fav-heading"><div><p class="eyebrow">TUS ACCESOS RÁPIDOS</p><h2>Paradas favoritas</h2></div><button class="text-action" data-go="favoritas">Ver todas <span class="material">arrow_forward</span></button></div>
+        <div id="favorites-list" class="favorite-list"></div>
+        <div class="api-note" id="api-note"><span class="material">info</span><span>Los tiempos se consultan en la API configurada. Sin conexión al servicio, verás el estado indicado sin horarios inventados.</span></div>
+        <div id="offline-note" class="location-note" role="status" hidden>Sin conexión: puedes abrir la interfaz guardada, pero líneas, llegadas, buses y mapas necesitan internet.</div>
+        <button id="install-app" class="secondary-btn install-app" type="button" hidden><span class="material">download</span> Instalar app</button>
+      </section>

@@ -1,9 +1,17 @@
-const CACHE_NAME = 'tussam-shell-v6';
+const CACHE_NAME = 'tussam-shell-v8';
 const SHELL_FILES = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './bootstrap.js',
+  './screens/home.html',
+  './screens/buscar.html',
+  './screens/mapa.html',
+  './screens/avisos.html',
+  './screens/favoritas.html',
+  './screens/creditos.html',
+  './screens/detalle.html',
   './manifest.webmanifest',
   './creditos.md',
   './icons/tussam.svg',

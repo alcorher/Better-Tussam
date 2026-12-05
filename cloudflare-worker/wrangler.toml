@@ -1,0 +1,6 @@
+name = "better-tussam-live"
+main = "src/index.js"
+compatibility_date = "2026-12-05"
+
+[vars]
+ALLOWED_ORIGIN = "https://better-tussam.vercel.app"

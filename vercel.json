@@ -1,0 +1,26 @@
+{
+  "services": {
+    "web": {
+      "root": ".",
+      "framework": "fastapi",
+      "entrypoint": "vercel_web:app",
+      "installCommand": "pip install ./API-TUSSAM",
+      "buildCommand": "node scripts/build-vercel-web.mjs"
+    },
+    "api": {
+      "root": ".",
+      "framework": "fastapi",
+      "entrypoint": "vercel_api:app",
+      "installCommand": "pip install ./API-TUSSAM",
+      "functions": {
+        "vercel_api.py": { "maxDuration": 30 }
+      }
+    }
+  },
+  "rewrites": [
+    { "source": "/api", "destination": { "service": "api" } },
+    { "source": "/api/(.*)", "destination": { "service": "api" } },
+    { "source": "/proxy/(.*)", "destination": { "service": "api" } },
+    { "source": "/(.*)", "destination": { "service": "web" } }
+  ]
+}
