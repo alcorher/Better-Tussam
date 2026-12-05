@@ -4,7 +4,7 @@
 
 App web personal para consultar el transporte urbano de Sevilla desde el móvil. La marca de la interfaz es Better TUSSAM. El diseño toma como referencia las pantallas HTML de Stitch y el sistema visual `tussam_seville_design_system.md`: tema oscuro, acento rojo TUSSAM, tipografía legible y tiempos de llegada destacados.
 
-La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript nativo. No usa un framework ni necesita un paso de compilación. El repositorio no incluye los HTML de referencia ni el sistema visual porque no se ha verificado su licencia de redistribución.
+La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript nativo. Cada pantalla vive en su propio fragmento HTML dentro de `screens/`; `bootstrap.js` los carga y luego inicia el estado compartido y los servicios de `app.js`. No usa un framework ni necesita un paso de compilación. El repositorio no incluye los HTML de referencia ni el sistema visual porque no se ha verificado su licencia de redistribución.
 
 ## Qué hay implementado
 
@@ -25,7 +25,9 @@ La interfaz está implementada como una SPA ligera con HTML, CSS y JavaScript na
 
 ## Archivos
 
-- `index.html`: estructura de pantallas, navegación y diálogos de configuración/paradas.
+- `index.html`: shell común de la app, navegación y diálogos de configuración/paradas.
+- `screens/*.html`: una plantilla HTML por pantalla (Inicio, Buscar, Mapa, Avisos, Favoritas, Créditos y Detalle).
+- `bootstrap.js`: carga las pantallas antes de iniciar la app y muestra un estado de error si no puede hacerlo.
 - `styles.css`: estilos adaptables para escritorio y móvil.
 - `app.js`: estado, navegación, persistencia local, llamadas HTTP, búsqueda, mapa y ubicación.
 - `server.py`: servidor estático de desarrollo y proxy local acotado para posiciones de autobuses y paradas por sentido.

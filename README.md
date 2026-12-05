@@ -2,6 +2,8 @@
 
 App web adaptable e instalable para consultar TUSSAM en Sevilla. Incluye inicio con accesos rápidos, paradas cercanas y favoritas, búsqueda paginada de líneas y paradas, llegadas, mapa multicapa, enlaces a avisos oficiales, créditos y temas claro/oscuro.
 
+La interfaz está organizada por pantallas independientes en `screens/`. `bootstrap.js` las carga antes de iniciar la lógica compartida de `app.js`; no hace falta instalar dependencias ni compilar.
+
 ## Iniciar la app
 
 Para arrancar la app y la API local juntas, abre PowerShell en esta carpeta y ejecuta:
