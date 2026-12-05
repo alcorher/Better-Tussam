@@ -41,6 +41,7 @@ os.environ["SYNC_ENABLED"] = "false"
 sys.path.insert(0, str(API_ROOT))
 
 from app.main import app as tussam_api  # noqa: E402
+from app.services.tussam import tussam_service  # noqa: E402
 
 
 @asynccontextmanager
@@ -52,7 +53,13 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Better TUSSAM API", lifespan=lifespan)
 
 UPSTREAM = "https://reddelineas.tussam.es"
+TUSSAM_EDGE_API = os.getenv("TUSSAM_EDGE_API", "").rstrip("/")
 LINE_PATTERN = re.compile(r"^[A-Z0-9]{1,4}$")
+
+# Vercel functions salen por IPs de centro de datos que TUSSAM bloquea. Si se
+# configura el Worker gratuito de Cloudflare, se usa como pasarela de salida.
+if TUSSAM_EDGE_API:
+    tussam_service.base_url = TUSSAM_EDGE_API
 
 
 def normalize_line(value: str) -> str:
@@ -90,7 +97,8 @@ async def proxy_json(url: str, response: Response, description: str) -> dict:
 @app.get("/api/proxy/buses/{line}")
 async def bus_positions(line: str, response: Response):
     number = normalize_line(line)
-    return await proxy_json(f"{UPSTREAM}/api/infotus-ui/buses/{number}", response, "autobuses")
+    base = TUSSAM_EDGE_API or UPSTREAM
+    return await proxy_json(f"{base}/api/infotus-ui/buses/{number}", response, "autobuses")
 
 
 @app.get("/proxy/nodos-linea/{line}/{direction}")
@@ -100,7 +108,8 @@ async def line_stops(line: str, direction: int, response: Response):
     if direction not in (1, 2):
         raise HTTPException(status_code=400, detail="El sentido debe ser 1 o 2")
     stamp = datetime.now(ZoneInfo("Europe/Madrid")).strftime("%d-%m-%YT%H:%M:%S")
-    url = f"{UPSTREAM}/API/infotus-ui/nodosLinea/{number}/{direction}/{stamp}"
+    base = TUSSAM_EDGE_API or UPSTREAM
+    url = f"{base}/API/infotus-ui/nodosLinea/{number}/{direction}/{stamp}"
     return await proxy_json(url, response, "paradas de línea")
 
 

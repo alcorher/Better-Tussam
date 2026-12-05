@@ -62,6 +62,8 @@ Para vehículos, `server.py` consulta `https://reddelineas.tussam.es/api/infotus
 
 La URL inicial es `http://localhost:8081` en local y `/api` cuando se abre bajo HTTPS en producción. Se puede cambiar en los ajustes de la app. Las llamadas llevan una cabecera `X-Device-ID` para que la API aplique su límite por dispositivo. Solo se hacen peticiones de lectura; no se guarda una clave de sincronización.
 
+En Vercel, la API de TUSSAM bloquea con `403` las solicitudes de tiempo real que llegan desde las IP de centro de datos. `cloudflare-worker/` contiene una pasarela Worker de solo lectura para los endpoints TUSSAM usados por la app. Para habilitar llegadas, buses y nodos de recorrido en producción, despliega el Worker y define `TUSSAM_EDGE_API` en el proyecto Vercel con la URL `workers.dev`, luego vuelve a desplegar. La ficha de línea usa de respaldo `GET /lineas/{numero}/paradas`, agrupando los registros locales por `sentido` y `orden`, para que la lista de paradas siga apareciendo incluso si `nodosLinea` no responde.
+
 La API enlazada está incluida en `API-TUSSAM/` como submódulo, por lo que su versión desplegada queda fijada al commit señalado por el repositorio de la app. Su licencia es PolyForm Noncommercial 1.0.0; revisar las condiciones del repositorio antes de distribuir o usar comercialmente ese servicio.
 
 ## Cómo ejecutar la app
